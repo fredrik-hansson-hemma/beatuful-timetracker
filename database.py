@@ -428,7 +428,7 @@ class TimeTrackerDB:
         return duration
 
     def update_time_entry(self, entry_id: int, task_id: int, start_time: datetime,
-                         end_time: Optional[datetime], duration_seconds: int,
+                         end_time: Optional[datetime], duration_seconds: Optional[int],
                          note: Optional[str] = None) -> bool:
         """Update an existing time entry.
 

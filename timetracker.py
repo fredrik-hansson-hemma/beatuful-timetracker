@@ -6,7 +6,7 @@ from gi.repository import Gtk, GLib
 import signal
 import sys
 from datetime import datetime, timedelta
-from pydbus import SessionBus
+from pydbus import SessionBus, SystemBus
 from database import TimeTrackerDB
 from main_window import MainWindow
 from away_time_dialog import AwayTimeDialog
@@ -24,6 +24,8 @@ class TimeTrackerApp:
         self.bus = SessionBus()
         self.lock_time = None
         self.heartbeat_update_id = None
+        self.screensaver = None
+        self._away_dialog_open = False
 
         # Setup system tray indicator
         self.tray = TrayIndicator(self)
@@ -45,17 +47,17 @@ class TimeTrackerApp:
         """Setup DBus listeners for lock/unlock signals."""
         try:
             # Listen to screensaver signals (works for GNOME, Unity, etc.)
-            screensaver = self.bus.get(
+            self.screensaver = self.bus.get(
                 'org.gnome.ScreenSaver',
                 '/org/gnome/ScreenSaver'
             )
-            screensaver.ActiveChanged.connect(self._on_lock_state_changed)
+            self.screensaver.ActiveChanged.connect(self._on_lock_state_changed)
         except Exception as e:
             print(f"Warning: Could not connect to screensaver DBus: {e}")
 
         try:
-            # Also listen to login1 (systemd) signals as fallback
-            login1 = self.bus.get(
+            # Also listen to suspend/resume. login1 lives on the system bus.
+            login1 = SystemBus().get(
                 'org.freedesktop.login1',
                 '/org/freedesktop/login1'
             )
@@ -82,8 +84,19 @@ class TimeTrackerApp:
         """
         if sleeping:
             self._on_lock()
-        else:
+        elif not self._screen_is_locked():
             self._on_unlock()
+        # If the screen is still locked after resume, wait for the unlock
+        # signal instead of showing the dialog behind the lock screen.
+
+    def _screen_is_locked(self) -> bool:
+        """Whether the screensaver/lock screen is currently active."""
+        if self.screensaver is None:
+            return False
+        try:
+            return bool(self.screensaver.GetActive())
+        except Exception:
+            return False
 
     def _on_lock(self):
         """Handle screen lock event."""
@@ -91,7 +104,8 @@ class TimeTrackerApp:
 
         # Check if there's an active task
         state = self.db.get_session_state()
-        if state and state['active_task_id']:
+        # Lock followed by suspend sends two lock events: keep the first time
+        if state and state['active_task_id'] and not state['lock_time']:
             # Record the lock time
             self.lock_time = datetime.now()
             self.db.set_lock_time(self.lock_time)
@@ -117,6 +131,11 @@ class TimeTrackerApp:
 
         Covers both a screen lock and time when the app was not running.
         """
+        # Resume and unlock can both fire while the dialog is open (it runs
+        # a nested main loop): never show two dialogs for the same period.
+        if self._away_dialog_open:
+            return False
+
         now = datetime.now()
         period = away_time.detect_away_period(self.db, now)
 
@@ -136,8 +155,12 @@ class TimeTrackerApp:
             start_time=period.away_start,
             default_action=away_time.default_action(period, now)
         )
-        action, other_task_id = dialog.run_and_get_result()
-        dialog.destroy()
+        self._away_dialog_open = True
+        try:
+            action, other_task_id = dialog.run_and_get_result()
+        finally:
+            self._away_dialog_open = False
+            dialog.destroy()
 
         # Time has passed while the dialog was open
         now = datetime.now()

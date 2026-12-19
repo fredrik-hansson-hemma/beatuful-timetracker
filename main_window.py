@@ -1,4 +1,5 @@
 """Main window for the time tracker application."""
+import sqlite3
 import gi
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gtk, GLib, Gio
@@ -237,7 +238,7 @@ class MainWindow(Gtk.Window):
         """Load tasks from database into completion stores."""
         self.task_completion_store.clear()
         self.task_filter_completion_store.clear()
-        tasks = self.db.get_tasks()
+        tasks = self.db.get_tasks(active_only=False)
 
         for task in tasks:
             # Add active tasks to completion for tracking
@@ -289,6 +290,8 @@ class MainWindow(Gtk.Window):
         active_id = active_entry['id'] if active_entry else None
         if active_id != self.current_entry_id:
             self.refresh()
+            if self.tray:
+                self.tray.update_state()
 
         if active_entry:
             start_time = datetime.fromisoformat(active_entry['start_time'])
@@ -372,24 +375,63 @@ class MainWindow(Gtk.Window):
         if not text:
             return
 
-        # Check if task exists
-        tasks = self.db.get_tasks()
+        # Check if task exists (active or inactive)
+        tasks = self.db.get_tasks(active_only=False)
         matching_task = None
         for task in tasks:
-            if task['name'].lower() == text.lower() and task['active']:
+            if task['name'].lower() == text.lower():
                 matching_task = task
                 break
 
-        if matching_task:
+        if matching_task is None:
+            # Task doesn't exist, ask to create
+            self._ask_create_new_task(text)
+        elif matching_task['active']:
             # Task exists, switch to it
             self._switch_to_task(matching_task['id'], matching_task['name'])
         else:
-            # Task doesn't exist, ask to create
-            self._ask_create_new_task(text)
+            # Task exists but is inactive: offer to reactivate it
+            self._ask_activate_task(matching_task)
 
     def _switch_to_task(self, task_id, task_name):
         """Switch time tracking to a different task."""
         self.start_tracking(task_id)
+
+    def _ask_activate_task(self, task):
+        """Ask whether to reactivate an inactive task and start tracking it."""
+        dialog = Gtk.MessageDialog(
+            transient_for=self,
+            flags=0,
+            message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.YES_NO,
+            text="Uppgiften är inaktiv"
+        )
+        dialog.format_secondary_text(
+            f"Uppgiften \"{task['name']}\" finns men är inaktiverad.\n"
+            f"Vill du aktivera den och börja logga tid på den?"
+        )
+        response = dialog.run()
+        dialog.destroy()
+
+        if response == Gtk.ResponseType.YES:
+            self.db.activate_task(task['id'])
+            self._switch_to_task(task['id'], task['name'])
+        else:
+            self.user_is_typing = False
+            self._check_active_entry()
+
+    def _show_error(self, title: str, message: str):
+        """Show an error dialog."""
+        dialog = Gtk.MessageDialog(
+            transient_for=self,
+            flags=0,
+            message_type=Gtk.MessageType.ERROR,
+            buttons=Gtk.ButtonsType.OK,
+            text=title
+        )
+        dialog.format_secondary_text(message)
+        dialog.run()
+        dialog.destroy()
 
     def _ask_create_new_task(self, task_name):
         """Ask user if they want to create a new task."""
@@ -441,9 +483,17 @@ class MainWindow(Gtk.Window):
             category_id_str = category_combo.get_active_id()
             category_id = int(category_id_str) if category_id_str else None
 
-            # Create the task
-            task_id = self.db.add_task(task_name, category_id=category_id)
             dialog.destroy()
+
+            # Create the task
+            try:
+                task_id = self.db.add_task(task_name, category_id=category_id)
+            except sqlite3.IntegrityError:
+                self._show_error("Kunde inte skapa uppgift",
+                                 f"Det finns redan en uppgift som heter \"{task_name}\".")
+                self.user_is_typing = False
+                self._check_active_entry()
+                return
 
             # Switch to the new task
             self._switch_to_task(task_id, task_name)
@@ -514,8 +564,8 @@ class MainWindow(Gtk.Window):
             self._update_summary()
             return
 
-        # Check if task exists
-        tasks = self.db.get_tasks()
+        # Check if task exists (inactive tasks can be filtered on too)
+        tasks = self.db.get_tasks(active_only=False)
         matching_task = None
         for task in tasks:
             if task['name'].lower() == text.lower():

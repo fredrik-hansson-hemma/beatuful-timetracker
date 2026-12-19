@@ -398,7 +398,7 @@ class TasksWindow(Gtk.Window):
         if tree_iter:
             task_id = model[tree_iter][0]
             task_name = model[tree_iter][1]
-            is_active = model[tree_iter][3]
+            is_active = model[tree_iter][4]
 
             if is_active:
                 # Deactivate
@@ -433,7 +433,7 @@ class TasksWindow(Gtk.Window):
         if tree_iter:
             task_id = model[tree_iter][0]
             task_name = model[tree_iter][1]
-            total_time = model[tree_iter][2]
+            total_time = model[tree_iter][3]
 
             # Confirmation dialog
             dialog = Gtk.MessageDialog(

@@ -240,12 +240,8 @@ class EditEntryDialog(Gtk.Dialog):
 
         return text
 
-    def _on_start_changed(self, widget):
-        """Handle start time change - update duration (no formatting here)."""
-        if self._updating:
-            return
-
-        # Update duration
+    def _update_duration_from_times(self):
+        """Recalculate the duration spinners from the start and end fields."""
         try:
             start_text = self.start_entry.get_text()
             end_text = self.end_entry.get_text()
@@ -263,6 +259,12 @@ class EditEntryDialog(Gtk.Dialog):
         except ValueError:
             # Invalid datetime format, ignore
             pass
+
+    def _on_start_changed(self, widget):
+        """Handle start time change - update duration (no formatting here)."""
+        if self._updating:
+            return
+        self._update_duration_from_times()
 
     def _on_start_focus_out(self, widget, event):
         """Apply smart formatting when leaving start time field."""
@@ -282,6 +284,8 @@ class EditEntryDialog(Gtk.Dialog):
                     new_text = f"{date_part} {formatted_time}"
                     self.start_entry.set_text(new_text)
                     self._updating = False
+                    # The change handler was suppressed above, so update now
+                    self._update_duration_from_times()
 
         return False
 
@@ -289,25 +293,7 @@ class EditEntryDialog(Gtk.Dialog):
         """Handle end time change - update duration (no formatting here)."""
         if self._updating:
             return
-
-        # Update duration
-        try:
-            start_text = self.start_entry.get_text()
-            end_text = self.end_entry.get_text()
-
-            if not start_text or not end_text:
-                return
-
-            start_dt = datetime.strptime(start_text, "%Y-%m-%d %H:%M:%S")
-            end_dt = datetime.strptime(end_text, "%Y-%m-%d %H:%M:%S")
-
-            if end_dt > start_dt:
-                duration = int((end_dt - start_dt).total_seconds())
-                self._set_duration_from_seconds(duration)
-
-        except ValueError:
-            # Invalid datetime format, ignore
-            pass
+        self._update_duration_from_times()
 
     def _on_end_focus_out(self, widget, event):
         """Apply smart formatting when leaving end time field."""
@@ -327,6 +313,8 @@ class EditEntryDialog(Gtk.Dialog):
                     new_text = f"{date_part} {formatted_time}"
                     self.end_entry.set_text(new_text)
                     self._updating = False
+                    # The change handler was suppressed above, so update now
+                    self._update_duration_from_times()
 
         return False
 
@@ -376,7 +364,9 @@ class EditEntryDialog(Gtk.Dialog):
                 self._show_error("Sluttid måste vara efter starttid")
                 return None
 
-            duration_seconds = self._get_duration_seconds()
+            # A running entry (no end time) has no duration yet; storing one
+            # would count it twice in the task totals.
+            duration_seconds = self._get_duration_seconds() if end_time else None
 
             buffer = self.note_textview.get_buffer()
             note = buffer.get_text(

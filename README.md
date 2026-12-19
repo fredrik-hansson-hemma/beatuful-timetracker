@@ -134,6 +134,7 @@ Eller hitta det i din applikationsmeny under "Beautiful Time Tracker".
 1. Skriv uppgiftens namn i fältet "Loggar tid på:" i huvudfönstret (autokomplettering hjälper dig)
 2. Välj uppgiften i listan eller tryck Enter
 3. Finns uppgiften inte får du frågan om du vill skapa den (och välja kategori)
+   - Är uppgiften inaktiverad får du i stället frågan om du vill aktivera den
 4. Timern börjar räkna
 
 Du kan också starta en uppgift från tray-menyn under "Starta tidsinmatning". Startar du en ny uppgift stoppas den som pågår automatiskt.
