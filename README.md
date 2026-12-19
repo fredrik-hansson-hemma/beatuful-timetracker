@@ -21,11 +21,11 @@ När du kommer tillbaka till datorn efter att ha låst den (i mer än en minut) 
 - Visar hur länge du var borta
 - Påminner dig om vilken uppgift du arbetade på
 - Ger dig tre alternativ:
-  1. **Fortsätt logga på samma uppgift** (förval) - tiden du var borta räknas på uppgiften
+  1. **Fortsätt logga på samma uppgift** - tiden du var borta räknas på uppgiften
   2. **Logga på en annan uppgift** - tiden du var borta loggas på vald uppgift, och timern fortsätter sedan på den ursprungliga uppgiften
   3. **Logga inte tiden** - timern stoppas vid tidpunkten då du låste datorn
 
-Stänger du dialogen med Esc eller Avbryt används förvalet (fortsätt logga).
+**Förval:** Var du borta i högst 3 timmar är "Fortsätt logga" förvalt. Var du borta längre än så är det troligare en natt än en paus, och då är "Logga inte tiden" förvalt. Dialogen talar om det med en rad under alternativen. Stänger du dialogen med Esc eller Avbryt används förvalet.
 
 ### Hantera kategorier
 Ett dedikerat fönster för att organisera uppgifter i kategorier:

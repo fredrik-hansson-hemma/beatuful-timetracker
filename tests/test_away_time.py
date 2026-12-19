@@ -152,3 +152,36 @@ class TestDowntime:
         period = away_time.detect_away_period(db, self.NEXT_MORNING)
 
         assert period.away_start == START
+
+
+class TestDefaultAction:
+    def _lock_period(self, db, task_id, away):
+        db.start_time_entry(task_id, START)
+        db.set_lock_time(LOCK)
+        now = LOCK + away
+        return away_time.detect_away_period(db, now), now
+
+    def test_short_lock_defaults_to_continue(self, db_with_tasks):
+        db, tasks = db_with_tasks
+        period, now = self._lock_period(db, tasks['programming'], timedelta(hours=1))
+        assert away_time.default_action(period, now) == CONTINUE
+
+    def test_lock_exactly_three_hours_defaults_to_continue(self, db_with_tasks):
+        db, tasks = db_with_tasks
+        period, now = self._lock_period(db, tasks['programming'], timedelta(hours=3))
+        assert away_time.default_action(period, now) == CONTINUE
+
+    def test_long_lock_defaults_to_skip(self, db_with_tasks):
+        db, tasks = db_with_tasks
+        period, now = self._lock_period(db, tasks['programming'],
+                                        timedelta(hours=3, minutes=1))
+        assert away_time.default_action(period, now) == SKIP
+
+    def test_downtime_defaults_to_skip_even_when_short(self, db_with_tasks):
+        db, tasks = db_with_tasks
+        db.start_time_entry(tasks['programming'], START)
+        db.update_heartbeat(START)
+        now = START + timedelta(minutes=10)
+        period = away_time.detect_away_period(db, now)
+        assert period.is_crash
+        assert away_time.default_action(period, now) == SKIP

@@ -133,7 +133,8 @@ class TimeTrackerApp:
             period.task_name,
             period.duration(now),
             is_crash=period.is_crash,
-            start_time=period.away_start
+            start_time=period.away_start,
+            default_action=away_time.default_action(period, now)
         )
         action, other_task_id = dialog.run_and_get_result()
         dialog.destroy()

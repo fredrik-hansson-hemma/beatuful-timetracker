@@ -11,7 +11,8 @@ class AwayTimeDialog(Gtk.Dialog):
     """Unified dialog for handling away time - both unlock and crash scenarios."""
 
     def __init__(self, db: TimeTrackerDB, task_name: str, away_duration: timedelta,
-                 is_crash: bool = False, start_time: Optional[datetime] = None):
+                 is_crash: bool = False, start_time: Optional[datetime] = None,
+                 default_action: str = 'continue'):
         """Initialize the away time dialog.
 
         Args:
@@ -19,6 +20,8 @@ class AwayTimeDialog(Gtk.Dialog):
             task_name: Name of the task that was active
             away_duration: How long the user was away
             is_crash: True if this is crash recovery, False if unlock from lock screen
+            default_action: Pre-selected choice, also used on Esc/Cancel
+                            ('continue' or 'skip')
             start_time: When the away period began (lock time, or estimated
                         time the app stopped running)
         """
@@ -33,6 +36,7 @@ class AwayTimeDialog(Gtk.Dialog):
         self.task_name = task_name
         self.away_duration = away_duration
         self.is_crash = is_crash
+        self.default_action = default_action
         self.start_time = start_time
         self.result_task_id = None
         self.result_action = None  # 'continue', 'other', or 'skip'
@@ -153,11 +157,20 @@ class AwayTimeDialog(Gtk.Dialog):
         )
         content.pack_start(self.radio_skip, False, False, 5)
 
-        # Default: after a screen lock, keep logging (short breaks are common).
-        # When the app was not running, the gap is often a night or a weekend,
-        # so default to NOT logging it.
-        if self.is_crash:
+        # Pre-select the default. When it is "don't log", say why, so the
+        # changing default is visible rather than a surprise on Enter.
+        if self.default_action == 'skip':
             self.radio_skip.set_active(True)
+            if self.is_crash:
+                reason = "programmet var inte igång"
+            else:
+                reason = "du var borta i mer än 3 timmar"
+            hint = Gtk.Label()
+            hint.set_markup(f"<i>Förvalt: Logga inte tiden, eftersom {reason}.</i>")
+            hint.set_xalign(0)
+            hint.set_margin_top(10)
+            hint.get_style_context().add_class("dim-label")
+            content.pack_start(hint, False, False, 0)
         else:
             self.radio_continue.set_active(True)
 
@@ -183,9 +196,7 @@ class AwayTimeDialog(Gtk.Dialog):
             - action: 'continue', 'other', or 'skip'
             - task_id: ID of task to log to (if action is 'other'), otherwise None
 
-        If the user cancels, the default for the scenario is used: after a
-        screen lock the time is logged ('continue'); when the app was not
-        running it is not ('skip').
+        If the user cancels, the pre-selected default_action is used.
         """
         response = self.run()
 
@@ -202,5 +213,5 @@ class AwayTimeDialog(Gtk.Dialog):
             elif self.radio_skip.get_active():
                 return ('skip', None)
 
-        # User cancelled or closed dialog - use the scenario's default
-        return ('skip', None) if self.is_crash else ('continue', None)
+        # User cancelled or closed dialog - use the pre-selected default
+        return (self.default_action, None)

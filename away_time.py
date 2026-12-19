@@ -18,6 +18,10 @@ DOWNTIME_THRESHOLD = timedelta(minutes=5)
 # Lock periods shorter than this are silently counted as work.
 MIN_LOCK_DURATION = timedelta(minutes=1)
 
+# Lock periods longer than this are more likely a night than a break, so the
+# dialog defaults to not logging them.
+LONG_AWAY_THRESHOLD = timedelta(hours=3)
+
 CONTINUE = 'continue'
 OTHER = 'other'
 SKIP = 'skip'
@@ -80,6 +84,18 @@ def detect_away_period(db: TimeTrackerDB, now: Optional[datetime] = None
         return AwayPeriod(active['id'], active['task_id'], active['task_name'],
                           entry_start, away_start, is_crash=True)
     return None
+
+
+def default_action(period: AwayPeriod, now: datetime) -> str:
+    """The pre-selected choice in the away dialog (also used on Esc/Cancel).
+
+    Logging is the default after an ordinary break. When the app was not
+    running, or the screen was locked for a long time, the gap is more likely
+    a night or a weekend than work, so the default is to not log it.
+    """
+    if period.is_crash or period.duration(now) > LONG_AWAY_THRESHOLD:
+        return SKIP
+    return CONTINUE
 
 
 def resolve_away_time(db: TimeTrackerDB, period: AwayPeriod, action: str,
