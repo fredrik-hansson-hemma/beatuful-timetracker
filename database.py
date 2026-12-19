@@ -387,16 +387,27 @@ class TimeTrackerDB:
         return entry_id
 
     def stop_time_entry(self, entry_id: int, end_time: datetime = None) -> int:
-        """Stop a time entry and calculate duration."""
+        """Stop a running time entry and calculate duration.
+
+        An entry that is already stopped is left untouched (its existing
+        duration is returned), so a stale entry id can never overwrite a
+        previously recorded end time.
+        """
         if end_time is None:
             end_time = datetime.now()
 
         cursor = self.conn.cursor()
-        cursor.execute("SELECT start_time FROM time_entries WHERE id = ?", (entry_id,))
+        cursor.execute(
+            "SELECT start_time, end_time, duration_seconds FROM time_entries WHERE id = ?",
+            (entry_id,)
+        )
         row = cursor.fetchone()
 
         if not row:
             return 0
+
+        if row['end_time'] is not None:
+            return row['duration_seconds'] or 0
 
         start_time = datetime.fromisoformat(row['start_time'])
         duration = int((end_time - start_time).total_seconds())
@@ -406,9 +417,11 @@ class TimeTrackerDB:
             (end_time.isoformat(), duration, entry_id)
         )
 
-        # Clear active task and heartbeat from session state
+        # Clear active task and heartbeat from session state if this was the active entry
         cursor.execute(
-            "UPDATE session_state SET active_task_id = NULL, last_entry_id = NULL, last_heartbeat = NULL WHERE id = 1"
+            "UPDATE session_state SET active_task_id = NULL, last_entry_id = NULL, last_heartbeat = NULL "
+            "WHERE id = 1 AND (last_entry_id = ? OR last_entry_id IS NULL)",
+            (entry_id,)
         )
 
         self.conn.commit()
@@ -460,7 +473,7 @@ class TimeTrackerDB:
         # Clear from session state if it's the active entry
         cursor.execute("""
             UPDATE session_state
-            SET active_task_id = NULL, last_entry_id = NULL
+            SET active_task_id = NULL, last_entry_id = NULL, last_heartbeat = NULL
             WHERE last_entry_id = ?
         """, (entry_id,))
 

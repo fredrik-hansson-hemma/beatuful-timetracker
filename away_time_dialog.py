@@ -1,7 +1,7 @@
 """Unified dialog for handling time when user has been away (unlock or crash)."""
 import gi
 gi.require_version('Gtk', '3.0')
-from gi.repository import Gtk
+from gi.repository import Gtk, GLib
 from datetime import datetime, timedelta
 from typing import Optional, Tuple
 from database import TimeTrackerDB
@@ -19,9 +19,10 @@ class AwayTimeDialog(Gtk.Dialog):
             task_name: Name of the task that was active
             away_duration: How long the user was away
             is_crash: True if this is crash recovery, False if unlock from lock screen
-            start_time: When tracking started (for crash recovery display)
+            start_time: When the away period began (lock time, or estimated
+                        time the app stopped running)
         """
-        title = "Crash Recovery - Oväntat avslut" if is_crash else "Tidsinmatning - Du är tillbaka!"
+        title = "Timern var igång när programmet stängdes" if is_crash else "Tidsinmatning - Du är tillbaka!"
         super().__init__(
             title=title,
             modal=True,
@@ -62,12 +63,12 @@ class AwayTimeDialog(Gtk.Dialog):
 
             header_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
             header = Gtk.Label()
-            header.set_markup("<span size='large' weight='bold'>Programmet avslutades oväntat</span>")
+            header.set_markup("<span size='large' weight='bold'>Programmet var inte igång</span>")
             header.set_xalign(0)
             header_vbox.pack_start(header, False, False, 0)
 
             subheader = Gtk.Label()
-            subheader.set_markup("<span size='small'>En pågående tidsinmatning hittades från förra sessionen</span>")
+            subheader.set_markup("<span size='small'>En tidsinmatning pågick när programmet stängdes eller datorn stängdes av</span>")
             subheader.set_xalign(0)
             subheader.get_style_context().add_class("dim-label")
             header_vbox.pack_start(subheader, False, False, 0)
@@ -88,10 +89,12 @@ class AwayTimeDialog(Gtk.Dialog):
         seconds = int(self.away_duration.total_seconds() % 60)
 
         if self.is_crash:
-            duration_text = f"Tid sedan kraschen: {hours}:{minutes:02d}:{seconds:02d}"
+            duration_text = f"Tid sedan dess: {hours}:{minutes:02d}:{seconds:02d}"
             if self.start_time:
                 duration_label = Gtk.Label()
-                duration_label.set_markup(f"<b>Starttid:</b> {self.start_time.strftime('%Y-%m-%d %H:%M:%S')}")
+                duration_label.set_markup(
+                    f"<b>Programmet stängdes ungefär:</b> {self.start_time.strftime('%Y-%m-%d %H:%M')}"
+                )
                 duration_label.set_xalign(0)
                 content.pack_start(duration_label, False, False, 0)
         else:
@@ -102,10 +105,11 @@ class AwayTimeDialog(Gtk.Dialog):
 
         # Task info
         task_info = Gtk.Label()
+        escaped_name = GLib.markup_escape_text(self.task_name)
         if self.is_crash:
-            task_info.set_markup(f"<b>Aktiv uppgift vid krasch:</b> {self.task_name}")
+            task_info.set_markup(f"<b>Aktiv uppgift:</b> {escaped_name}")
         else:
-            task_info.set_markup(f"Du loggade tid på uppgiften: <b>{self.task_name}</b>")
+            task_info.set_markup(f"Du loggade tid på uppgiften: <b>{escaped_name}</b>")
         task_info.set_xalign(0 if self.is_crash else 0.5)
         task_info.set_margin_top(10)
         content.pack_start(task_info, False, False, 0)
@@ -149,8 +153,13 @@ class AwayTimeDialog(Gtk.Dialog):
         )
         content.pack_start(self.radio_skip, False, False, 5)
 
-        # Set default selection to CONTINUE (always log time unless user explicitly skips)
-        self.radio_continue.set_active(True)
+        # Default: after a screen lock, keep logging (short breaks are common).
+        # When the app was not running, the gap is often a night or a weekend,
+        # so default to NOT logging it.
+        if self.is_crash:
+            self.radio_skip.set_active(True)
+        else:
+            self.radio_continue.set_active(True)
 
         # Connect radio button signals
         self.radio_other.connect("toggled", self._on_radio_toggled)
@@ -174,9 +183,9 @@ class AwayTimeDialog(Gtk.Dialog):
             - action: 'continue', 'other', or 'skip'
             - task_id: ID of task to log to (if action is 'other'), otherwise None
 
-        Note: By default, time is ALWAYS logged (continue is pre-selected).
-        User must explicitly choose 'skip' to not log time.
-        If user cancels, time is logged to the current task by default.
+        If the user cancels, the default for the scenario is used: after a
+        screen lock the time is logged ('continue'); when the app was not
+        running it is not ('skip').
         """
         response = self.run()
 
@@ -193,6 +202,5 @@ class AwayTimeDialog(Gtk.Dialog):
             elif self.radio_skip.get_active():
                 return ('skip', None)
 
-        # User cancelled or closed dialog - DEFAULT: continue with current task
-        # This ensures time is logged by default unless user explicitly cancels
-        return ('continue', None)
+        # User cancelled or closed dialog - use the scenario's default
+        return ('skip', None) if self.is_crash else ('continue', None)

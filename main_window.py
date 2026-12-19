@@ -273,20 +273,33 @@ class MainWindow(Gtk.Window):
 
         self.timer_label_update_id = GLib.timeout_add(1000, self._update_timer)
 
+    def refresh(self):
+        """Reload all state from the database and update the UI."""
+        self._check_active_entry()
+        self._load_tasks()
+        self._refresh_entries()
+        self._update_summary()
+
     def _update_timer(self):
         """Update the timer display."""
-        if self.current_entry_id:
-            active_entry = self.db.get_active_entry()
-            if active_entry:
-                start_time = datetime.fromisoformat(active_entry['start_time'])
-                elapsed = datetime.now() - start_time
-                hours = int(elapsed.total_seconds() // 3600)
-                minutes = int((elapsed.total_seconds() % 3600) // 60)
-                seconds = int(elapsed.total_seconds() % 60)
-                time_str = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
-                self.timer_label.set_markup(
-                    f"<span size='xx-large' font_family='monospace'>{time_str}</span>"
-                )
+        active_entry = self.db.get_active_entry()
+
+        # The active entry may have been changed elsewhere (tray, dialogs,
+        # editing or deleting an entry): resync the UI if so.
+        active_id = active_entry['id'] if active_entry else None
+        if active_id != self.current_entry_id:
+            self.refresh()
+
+        if active_entry:
+            start_time = datetime.fromisoformat(active_entry['start_time'])
+            elapsed = datetime.now() - start_time
+            hours = int(elapsed.total_seconds() // 3600)
+            minutes = int((elapsed.total_seconds() % 3600) // 60)
+            seconds = int(elapsed.total_seconds() % 60)
+            time_str = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+            self.timer_label.set_markup(
+                f"<span size='xx-large' font_family='monospace'>{time_str}</span>"
+            )
         else:
             self.timer_label.set_markup(
                 "<span size='xx-large' font_family='monospace'>00:00:00</span>"
@@ -310,41 +323,29 @@ class MainWindow(Gtk.Window):
         """Handle stop button click."""
         self.stop_tracking()
 
+    def _stop_active_entry(self):
+        """Stop the running entry, as recorded in the database (not a cached id)."""
+        active_entry = self.db.get_active_entry()
+        if active_entry:
+            self.db.stop_time_entry(active_entry['id'])
+
     def start_tracking(self, task_id: int):
-        """Start tracking time for a task."""
-        if self.current_entry_id:
-            self.stop_tracking()
+        """Start tracking time for a task, stopping any running entry first."""
+        self._stop_active_entry()
+        self.db.start_time_entry(task_id)
 
-        self.current_entry_id = self.db.start_time_entry(task_id)
-        self.current_task_id = task_id
-
-        task = self.db.get_task_by_id(task_id)
-        if task:
-            self.task_search_entry.set_text(task['name'])
-
-        self.stop_button.set_sensitive(True)
-
-        # Update tray
+        self.user_is_typing = False
+        self.refresh()
         if self.tray:
             self.tray.update_state()
 
     def stop_tracking(self):
         """Stop tracking the current task."""
-        if self.current_entry_id:
-            self.db.stop_time_entry(self.current_entry_id)
-            self.current_entry_id = None
-            self.current_task_id = None
+        self._stop_active_entry()
 
-            self.task_search_entry.set_text("")
-            self.stop_button.set_sensitive(False)
-
-            self._load_tasks()  # Refresh to show updated times
-            self._refresh_entries()  # Refresh entries list
-            self._update_summary()  # Update summary
-
-            # Update tray
-            if self.tray:
-                self.tray.update_state()
+        self.refresh()
+        if self.tray:
+            self.tray.update_state()
 
     def _on_task_search_focus_in(self, widget, event):
         """Handle focus in on search entry."""
@@ -388,23 +389,7 @@ class MainWindow(Gtk.Window):
 
     def _switch_to_task(self, task_id, task_name):
         """Switch time tracking to a different task."""
-        # Stop current task if any
-        if self.current_entry_id:
-            self.db.stop_time_entry(self.current_entry_id)
-
-        # Start new task
-        entry_id = self.db.start_time_entry(task_id)
-        self.current_task_id = task_id
-        self.current_entry_id = entry_id
-
-        # Update UI
-        self.user_is_typing = False
-        self._check_active_entry()
-        self._load_tasks()
-
-        # Update tray
-        if self.tray:
-            self.tray.update_state()
+        self.start_tracking(task_id)
 
     def _ask_create_new_task(self, task_name):
         """Ask user if they want to create a new task."""
@@ -426,7 +411,9 @@ class MainWindow(Gtk.Window):
 
         # Question
         question_label = Gtk.Label()
-        question_label.set_markup(f"Uppgiften <b>{task_name}</b> finns inte.\nVill du skapa den?")
+        question_label.set_markup(
+            f"Uppgiften <b>{GLib.markup_escape_text(task_name)}</b> finns inte.\nVill du skapa den?"
+        )
         content.pack_start(question_label, False, False, 0)
 
         # Category selection

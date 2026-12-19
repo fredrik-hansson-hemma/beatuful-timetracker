@@ -8,22 +8,24 @@ En enkel och elegant time-tracker för Ubuntu/Linux med GTK-gränssnitt och smar
 - **Tidsspårning**: Logga tid på olika uppgifter/projekt
 - **Kategorier**: Organisera uppgifter i kategorier för bättre rapportering (Fakturerbar tid, Utbildning, etc.)
 - **Hantera uppgifter**: Skapa, editera, inaktivera och ta bort uppgifter med sökfunktion och kategorival
-- **Hantera tidsinmatningar**: Visa, redigera och ta bort befintliga tidsinmatningar med flexibla filter
-- **Smart unlock-hantering**: När du låser/stänger av datorn och sedan loggar in igen får du en dialog som frågar vad du vill göra med tiden du var borta
-- **Crash recovery**: Automatisk detektering av oväntat avslut med möjlighet att rädda eller editera förlorad tidsinmatning
+- **Hantera tidsinmatningar**: Visa, redigera och ta bort befintliga tidsinmatningar med filter för period och uppgift
+- **Smart unlock-hantering**: När du låser datorn och sedan loggar in igen får du en dialog som frågar vad du vill göra med tiden du var borta
+- **Tid när programmet inte var igång**: Om programmet dog med en timer igång (krasch, strömavbrott) frågar programmet vid nästa start vad som ska hända med tiden däremellan
 - **System tray-integration**: Alltid tillgänglig i toppanelen med live timer-uppdatering
 - **Ubuntu-integration**: Nativt GTK-gränssnitt som passar perfekt in i Ubuntu
 - **Autostart**: Startar automatiskt när du loggar in
 - **Persistens**: All data sparas i en lokal SQLite-databas
 
 ### Smart Unlock-dialog
-När du kommer tillbaka till datorn efter att ha låst den visas en dialog som:
+När du kommer tillbaka till datorn efter att ha låst den (i mer än en minut) visas en dialog som:
 - Visar hur länge du var borta
 - Påminner dig om vilken uppgift du arbetade på
 - Ger dig tre alternativ:
-  1. **Fortsätt logga på samma uppgift** - tiden du var borta läggs till på uppgiften
-  2. **Logga på en annan uppgift** - välj en annan uppgift att logga tiden på
-  3. **Logga inte tiden** - skippa tiden helt
+  1. **Fortsätt logga på samma uppgift** (förval) - tiden du var borta räknas på uppgiften
+  2. **Logga på en annan uppgift** - tiden du var borta loggas på vald uppgift, och timern fortsätter sedan på den ursprungliga uppgiften
+  3. **Logga inte tiden** - timern stoppas vid tidpunkten då du låste datorn
+
+Stänger du dialogen med Esc eller Avbryt används förvalet (fortsätt logga).
 
 ### Hantera kategorier
 Ett dedikerat fönster för att organisera uppgifter i kategorier:
@@ -53,52 +55,42 @@ Ett dedikerat fönster för att hantera alla dina uppgifter:
 - **Ta bort uppgift**: Radera uppgifter (endast om de inte har någon loggad tid)
   - Uppgifter med loggad tid kan inte raderas - inaktivera dem istället
 
-### Hantera tidsinmatningar
-Ett dedikerat fönster för att hantera alla dina tidsinmatningar:
-- **Filtrera tidsinmatningar**:
-  - Snabbfilter: Idag (standard), Denna vecka, Senaste 7 dagarna, Denna månad
-  - Filtrera på specifik uppgift via dropdown-meny
-- **Lista med tidsinmatningar**: Visar uppgift, starttid, sluttid, varaktighet och anteckning
-- **Lägg till tidsinmatning**: Skapa nya tidsinmatningar manuellt
-- **Editera tidsinmatning**: Ändra starttid, sluttid, uppgift eller anteckning
-  - Automatisk uppdatering av duration när tider ändras
-  - Full validering av tider
-- **Ta bort tidsinmatning**: Radera tidsinmatningar med bekräftelsedialog
+### Tidsinmatningar i huvudfönstret
+Under "Tidsinmatningar" i huvudfönstret:
+- **Periodfilter**: Idag (standard), Denna vecka, Denna månad, Allt
+- **Uppgiftsfilter**: Skriv uppgiftens namn (med autokomplettering)
+- **Lista**: Visar uppgift, starttid, sluttid, varaktighet och anteckning
+- **Högerklicka** på en rad för att **Editera** eller **Ta bort** tidsinmatningen
+  - I redigeringen uppdateras varaktighet och sluttid automatiskt när du ändrar någon av dem
+- **Summering**: Total tid för vald period och uppgift visas ovanför listan
 
 ### System Tray
-Programmet minimeras till system tray i toppanelen och ger dig:
-- **Live timer**: Aktiv timer visas direkt i tray-menyn (uppdateras varje sekund)
+Programmet ligger i toppanelen och ger dig:
+- **Live timer**: Aktiv uppgift och tid visas i tray-menyn (uppdateras varje sekund)
 - **Visuell indikation**: Olika ikon när timer är aktiv vs inaktiv
 - **Snabbåtkomst**:
   - Visa/dölj huvudfönster
   - Starta tidsinmatning från submeny med alla uppgifter
   - Stoppa pågående tidsinmatning
   - Avsluta programmet
-- **Minimalt fotavtryck**: Appens fönster kan stängas medan timer fortsätter köra i bakgrunden
+- **Minimalt fotavtryck**: Huvudfönstret kan stängas medan timern fortsätter i bakgrunden
 
-### Crash Recovery
-Om programmet avslutas oväntat (krasch, strömavbrott, etc.) medan tidsinmatning pågår, detekteras detta automatiskt vid nästa start:
-- **Automatisk detektering**: Hittar "hängande" tidsinmatningar (äldre än 5 minuter)
-- **Heartbeat-system**: Programmet uppdaterar en timestamp var 60:e sekund medan tidsinmatning pågår, vilket hjälper till att uppskatta när krashen inträffade
-- **Varningsdialog**: Visar vilken uppgift som var aktiv, hur länge sedan start, och estimerad krashtid
-- **Fyra alternativ**:
-  1. **Fortsätt logga** - Behåll entry:n aktiv och fortsätt ticka (inklusive crash-tid)
-  2. **Stoppa nu** - Stoppa entry:n nu och logga all tid sedan start (inklusive crash-period)
-  3. **Editera** - Öppnar en editor där du kan ställa in exakta tider manuellt
-  4. **Radera** - Ta bort tidsinmatningen helt
-- **Återanvändbar editor**: Edit Entry-dialogen kan användas för att korrigera starttid, sluttid, duration och uppgift
+### När programmet avslutas
+- **Avsluta** (från tray-menyn), utloggning och avstängning **stoppar den pågående timern**. Var skärmen låst stoppas den vid låsningen, så den låsta tiden loggas inte.
+- Om programmet ändå dör utan att hinna stoppa timern (krasch, strömavbrott, `kill -9`) märks det vid nästa start.
 
-**Heartbeat-funktionalitet:**
-- Uppdateras automatiskt var 60:e sekund medan timer är aktiv
-- Sparas i databasen tillsammans med session state
-- Används för att beräkna estimerad krashtid (senaste heartbeat + 1 minut)
-- Visas i crash recovery-dialogen som "Estimerad krashtid" med exakt tidsstämpel
+### Tid när programmet inte var igång
+Medan en timer är igång sparar programmet en *heartbeat* (en tidsstämpel) i databasen var 60:e sekund. Vid start jämförs den senaste heartbeaten med aktuell tid. Är glappet längre än 5 minuter visas en dialog som:
+- Visar vilken uppgift som var aktiv
+- Visar ungefär när programmet stängdes (senaste heartbeat + 1 minut) och hur lång tid som gått sedan dess
+- Ger dig tre alternativ:
+  1. **Fortsätt logga på samma uppgift** - timern fortsätter, och tiden medan programmet var stängt räknas
+  2. **Logga på en annan uppgift** - tiden medan programmet var stängt loggas på vald uppgift, och timern fortsätter sedan på den ursprungliga uppgiften
+  3. **Logga inte tiden** (förval) - timern stoppas vid den uppskattade tidpunkten då programmet stängdes. Arbetet innan dess sparas.
 
-**Edit Entry-funktioner:**
-- Ändra starttid, sluttid eller duration - de andra fälten uppdateras automatiskt
-- Byt uppgift för en tidsinmatning
-- Lägg till anteckningar
-- Full validering av tider och duration
+Här är **"Logga inte tiden" förvalt**, och Esc/Avbryt loggar inte heller tiden. Glappet är oftast en natt eller en helg, inte arbetstid.
+
+Vill du justera tiderna i efterhand kan du redigera tidsinmatningen i listan i huvudfönstret.
 
 ## Installation
 
@@ -138,22 +130,18 @@ Eller hitta det i din applikationsmeny under "Beautiful Time Tracker".
 
 ## Användning
 
-### Skapa en uppgift
-1. Klicka på "Ny uppgift"
-2. Ange ett namn på uppgiften
-3. Klicka "Skapa"
-
 ### Börja logga tid
-1. Välj en uppgift i listan
-2. Klicka "Starta tidsinmatning"
-3. Timern börjar räkna
+1. Skriv uppgiftens namn i fältet "Loggar tid på:" i huvudfönstret (autokomplettering hjälper dig)
+2. Välj uppgiften i listan eller tryck Enter
+3. Finns uppgiften inte får du frågan om du vill skapa den (och välja kategori)
+4. Timern börjar räkna
+
+Du kan också starta en uppgift från tray-menyn under "Starta tidsinmatning". Startar du en ny uppgift stoppas den som pågår automatiskt.
 
 ### Stoppa tidsinmatning
-1. Klicka "Stoppa tidsinmatning"
-2. Tiden sparas automatiskt på uppgiften
+Klicka "Stoppa tidsinmatning" i huvudfönstret eller i tray-menyn.
 
 ### Hantera kategorier
-För att organisera och hantera dina kategorier:
 1. Klicka på "Hantera kategorier" i huvudfönstret
 2. Använd sökrutan för att filtrera kategorier efter namn
 3. Markera "Visa inaktiva kategorier" för att visa alla kategorier
@@ -166,7 +154,6 @@ För att organisera och hantera dina kategorier:
 **Tips**: Använd kategorier för att klassificera dina uppgifter för enklare rapportering, t.ex. "Fakturerbar tid" vs "Utbildning".
 
 ### Hantera uppgifter
-För att hantera dina uppgifter:
 1. Klicka på "Hantera uppgifter" i huvudfönstret
 2. Använd sökrutan för att filtrera uppgifter efter namn
 3. Markera "Visa inaktiva uppgifter" för att visa alla uppgifter
@@ -177,18 +164,9 @@ För att hantera dina uppgifter:
 5. Klicka "Lägg till" för att skapa en ny uppgift (välj kategori vid skapande)
 
 ### Hantera tidsinmatningar
-För att visa, redigera eller ta bort befintliga tidsinmatningar:
-1. Klicka på "Hantera tidsinmatningar" i huvudfönstret
-2. Använd snabbfilter för att välja tidsperiod:
-   - **Idag** (standard) - Visa dagens tidsinmatningar
-   - **Denna vecka** - Visa veckans tidsinmatningar
-   - **Senaste 7 dagarna** - Visa senaste veckan
-   - **Denna månad** - Visa månadens tidsinmatningar
-3. Filtrera på specifik uppgift med dropdown-menyn
-4. Välj en tidsinmatning i listan för att:
-   - **Editera** - Ändra starttid, sluttid, uppgift eller anteckning
-   - **Ta bort** - Radera tidsinmatningen
-5. Klicka "Lägg till" för att manuellt lägga till en ny tidsinmatning
+1. Fäll ut "Tidsinmatningar" i huvudfönstret
+2. Välj period (Idag, Denna vecka, Denna månad, Allt) och eventuellt en uppgift
+3. Högerklicka på en tidsinmatning för att **Editera** eller **Ta bort** den
 
 ### Hantera tid efter unlock
 När du låser datorn medan tidsinmatning pågår och sedan loggar in igen:
@@ -211,14 +189,13 @@ All data sparas i:
 ```
 
 ### Filer
-- `timetracker.py` - Huvudapplikation, DBus-hantering och crash recovery
-- `main_window.py` - Huvudfönster med uppgiftslista och timer
-- `categories_window.py` - Fönster för att hantera kategorier med sök och färgval
+- `timetracker.py` - Huvudapplikation, DBus-hantering för lås/upplåsning, heartbeat och avslut
+- `away_time.py` - Logik (utan GTK) för att upptäcka och hantera bortatid, både efter låsning och när programmet inte var igång
+- `away_time_dialog.py` - Dialogen som frågar vad som ska hända med bortatiden
+- `main_window.py` - Huvudfönster med timer, uppgiftsval och lista med tidsinmatningar
+- `edit_entry_dialog.py` - Dialog för att editera tidsinmatningar
 - `tasks_window.py` - Fönster för att hantera uppgifter med sök, filtrering och kategorival
-- `entries_window.py` - Fönster för att hantera tidsinmatningar med filter
-- `unlock_dialog.py` - Dialog som visas efter unlock
-- `crash_recovery_dialog.py` - Dialog för crash recovery
-- `edit_entry_dialog.py` - Återanvändbar dialog för att editera tidsinmatningar
+- `categories_window.py` - Fönster för att hantera kategorier med sök och färgval
 - `tray_indicator.py` - System tray-indikator med meny
 - `database.py` - Databashantering (inkl. CRUD för categories, tasks och entries)
 - `pyproject.toml` - Poetry-konfiguration och Python-beroenden
@@ -337,6 +314,9 @@ poetry run pytest tests/test_unlock_logic.py
 # Kör endast crash recovery-tester
 poetry run pytest tests/test_crash_recovery.py
 
+# Kör endast tester för bortatid (logiken appen faktiskt kör)
+poetry run pytest tests/test_away_time.py
+
 # Kör ett specifikt test
 poetry run pytest tests/test_database.py::TestTaskManagement::test_add_task
 ```
@@ -353,6 +333,10 @@ poetry run pytest tests/test_database.py::TestTaskManagement::test_add_task
   - Skippa tiden
   - Flera lock/unlock-cykler
   - Session state integrity
+- `test_away_time.py` - Tester för `away_time.py`, alltså den kod appen kör efter låsning och när programmet inte var igång
+  - Fortsätt, annan uppgift och logga inte, utan dubbelräkning
+  - Uppskattning av när programmet stängdes utifrån heartbeat
+  - Att en redan stoppad tidsinmatning inte kan skrivas över
 - `test_crash_recovery.py` - Tester för crash recovery
   - Orphaned entry detection
   - Update/delete entries
@@ -362,7 +346,7 @@ poetry run pytest tests/test_database.py::TestTaskManagement::test_add_task
 
 ## Licens
 
-MIT License - Se LICENSE-filen för detaljer.
+MIT License.
 
 ## Författare
 
