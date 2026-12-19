@@ -4,6 +4,10 @@ import os
 from datetime import datetime, timedelta
 from typing import List, Optional, Tuple
 
+from timeutil import elapsed_seconds
+
+SCHEMA_VERSION = 1
+
 
 class TimeTrackerDB:
     """Manages SQLite database for time tracking."""
@@ -25,7 +29,9 @@ class TimeTrackerDB:
         # and maintain compatibility across Python versions
         self.conn = sqlite3.connect(db_path)
         self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA foreign_keys = ON")
         self._create_tables()
+        self._migrate()
 
     def _create_tables(self):
         """Create necessary database tables."""
@@ -84,8 +90,7 @@ class TimeTrackerDB:
 
         # Initialize session state if not exists
         cursor.execute("""
-            INSERT OR IGNORE INTO session_state (id, active_task_id, lock_time, last_entry_id, last_heartbeat)
-            VALUES (1, NULL, NULL, NULL, NULL)
+            INSERT OR IGNORE INTO session_state (id) VALUES (1)
         """)
 
         # Create default categories if none exist
@@ -103,6 +108,37 @@ class TimeTrackerDB:
                 default_categories
             )
 
+        self.conn.commit()
+
+    def _columns(self, table: str) -> set:
+        return {row['name'] for row in self.conn.execute(f"PRAGMA table_info({table})")}
+
+    def _migrate(self):
+        """Bring databases created by older versions up to the current schema.
+
+        CREATE TABLE IF NOT EXISTS does not add columns to existing tables,
+        so columns added after the first release are added here.
+        """
+        version = self.conn.execute("PRAGMA user_version").fetchone()[0]
+        if version >= SCHEMA_VERSION:
+            return
+
+        added_columns = {
+            'tasks': [("category_id", "INTEGER REFERENCES categories(id)"),
+                      ("active", "INTEGER DEFAULT 1")],
+            'session_state': [("last_heartbeat", "TIMESTAMP")],
+        }
+        for table, columns in added_columns.items():
+            existing = self._columns(table)
+            for name, definition in columns:
+                if name not in existing:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_time_entries_start ON time_entries(start_time)")
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_time_entries_task ON time_entries(task_id)")
+        self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.conn.commit()
 
     def add_task(self, name: str, description: str = "", category_id: int = None) -> int:
@@ -410,7 +446,7 @@ class TimeTrackerDB:
             return row['duration_seconds'] or 0
 
         start_time = datetime.fromisoformat(row['start_time'])
-        duration = int((end_time - start_time).total_seconds())
+        duration = elapsed_seconds(start_time, end_time)
 
         cursor.execute(
             "UPDATE time_entries SET end_time = ?, duration_seconds = ? WHERE id = ?",
@@ -426,6 +462,65 @@ class TimeTrackerDB:
 
         self.conn.commit()
         return duration
+
+    def add_time_entry(self, task_id: int, start_time: datetime, end_time: datetime,
+                       note: Optional[str] = None) -> int:
+        """Add a completed time entry (e.g. time logged afterwards).
+
+        Does not touch the session state, so a running timer is unaffected.
+        """
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "INSERT INTO time_entries (task_id, start_time, end_time, duration_seconds, note) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (task_id, start_time.isoformat(), end_time.isoformat(),
+             elapsed_seconds(start_time, end_time), note)
+        )
+        self.conn.commit()
+        return cursor.lastrowid
+
+    def get_entry(self, entry_id: int) -> Optional[sqlite3.Row]:
+        """Get one time entry, with its task name."""
+        return self.conn.execute("""
+            SELECT te.*, t.name as task_name
+            FROM time_entries te
+            JOIN tasks t ON te.task_id = t.id
+            WHERE te.id = ?
+        """, (entry_id,)).fetchone()
+
+    def get_recent_tasks(self, limit: int = 5) -> List[sqlite3.Row]:
+        """Active tasks, most recently tracked first."""
+        return self.conn.execute("""
+            SELECT t.*, MAX(te.start_time) as last_used
+            FROM tasks t
+            JOIN time_entries te ON te.task_id = t.id
+            WHERE t.active = 1
+            GROUP BY t.id
+            ORDER BY last_used DESC
+            LIMIT ?
+        """, (limit,)).fetchall()
+
+    def get_overlapping_entries(self, start_time: datetime, end_time: Optional[datetime],
+                                exclude_id: Optional[int] = None) -> List[sqlite3.Row]:
+        """Entries overlapping [start_time, end_time). A running entry ends now."""
+        end = (end_time or datetime.now()).isoformat()
+        now = datetime.now().isoformat()
+        return self.conn.execute("""
+            SELECT te.*, t.name as task_name
+            FROM time_entries te
+            JOIN tasks t ON te.task_id = t.id
+            WHERE te.start_time < ?
+              AND COALESCE(te.end_time, ?) > ?
+              AND te.id IS NOT ?
+            ORDER BY te.start_time
+        """, (end, now, start_time.isoformat(), exclude_id)).fetchall()
+
+    def get_task_totals(self) -> dict:
+        """Total logged seconds per task id, in one query."""
+        rows = self.conn.execute(
+            "SELECT task_id, SUM(duration_seconds) as total FROM time_entries GROUP BY task_id"
+        ).fetchall()
+        return {row['task_id']: row['total'] or 0 for row in rows}
 
     def update_time_entry(self, entry_id: int, task_id: int, start_time: datetime,
                          end_time: Optional[datetime], duration_seconds: Optional[int],
@@ -569,9 +664,11 @@ class TimeTrackerDB:
         cursor = self.conn.cursor()
 
         query = """
-            SELECT te.*, t.name as task_name
+            SELECT te.*, t.name as task_name,
+                   c.name as category_name, c.color as category_color
             FROM time_entries te
             JOIN tasks t ON te.task_id = t.id
+            LEFT JOIN categories c ON t.category_id = c.id
             WHERE 1=1
         """
         params = []

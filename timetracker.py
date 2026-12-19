@@ -2,10 +2,10 @@
 """Beautiful Time Tracker - Main application."""
 import gi
 gi.require_version('Gtk', '3.0')
-from gi.repository import Gtk, GLib
+from gi.repository import Gio, Gtk, GLib
 import signal
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime
 from pydbus import SessionBus, SystemBus
 from database import TimeTrackerDB
 from main_window import MainWindow
@@ -14,18 +14,36 @@ from tray_indicator import TrayIndicator
 import away_time
 
 
-class TimeTrackerApp:
-    """Main time tracker application with lock/unlock handling."""
+APP_ID = "io.github.fredrik_hansson_hemma.BeautifulTimeTracker"
+
+
+class TimeTrackerApp(Gtk.Application):
+    """Main time tracker application with lock/unlock handling.
+
+    A Gtk.Application is single-instance: starting the program again while
+    it runs (e.g. from the app menu after autostart) just shows the window
+    of the running instance instead of starting a second tracker.
+    """
 
     def __init__(self):
-        """Initialize the application."""
-        self.db = TimeTrackerDB()
-        self.main_window = MainWindow(self.db)
-        self.bus = SessionBus()
-        self.lock_time = None
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
+        self.db = None
+        self.main_window = None
+        self.tray = None
         self.heartbeat_update_id = None
         self.screensaver = None
         self._away_dialog_open = False
+        self._window_shown = False
+
+    def do_startup(self):
+        """Set up the (primary) instance."""
+        Gtk.Application.do_startup(self)
+        # Keep running when the window is hidden: the app lives in the tray
+        self.hold()
+
+        self.db = TimeTrackerDB()
+        self.main_window = MainWindow(self.db)
+        self.bus = SessionBus()
 
         # Setup system tray indicator
         self.tray = TrayIndicator(self)
@@ -40,8 +58,16 @@ class TimeTrackerApp:
         # Start heartbeat timer (updates every 60 seconds while tracking)
         self._start_heartbeat_timer()
 
-        # Show main window
-        self.main_window.show_all()
+        # Quit cleanly (stopping the running timer) on Ctrl+C, logout and shutdown
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, self._on_quit_signal)
+
+    def do_activate(self):
+        """Show the window: at start, and when the program is started again."""
+        if not self._window_shown:
+            self.main_window.show_all()
+            self._window_shown = True
+        self.main_window.present()
 
     def _setup_dbus_listeners(self):
         """Setup DBus listeners for lock/unlock signals."""
@@ -106,10 +132,9 @@ class TimeTrackerApp:
         state = self.db.get_session_state()
         # Lock followed by suspend sends two lock events: keep the first time
         if state and state['active_task_id'] and not state['lock_time']:
-            # Record the lock time
-            self.lock_time = datetime.now()
-            self.db.set_lock_time(self.lock_time)
-            print(f"Active task detected, lock time recorded: {self.lock_time}")
+            lock_time = datetime.now()
+            self.db.set_lock_time(lock_time)
+            print(f"Active task detected, lock time recorded: {lock_time}")
 
     def _on_unlock(self):
         """Handle screen unlock event."""
@@ -189,17 +214,6 @@ class TimeTrackerApp:
 
         return True  # Continue calling
 
-    def run(self):
-        """Run the application."""
-        # Quit cleanly (stopping the running timer) on Ctrl+C, logout and shutdown
-        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, self._on_quit_signal)
-
-        try:
-            Gtk.main()
-        finally:
-            self.cleanup()
-
     def _on_quit_signal(self):
         """Handle a termination signal."""
         self.quit()
@@ -220,25 +234,23 @@ class TimeTrackerApp:
         self.db.stop_time_entry(active['id'], end_time)
         self.db.clear_lock_time()
 
-    def cleanup(self):
-        """Cleanup before exit."""
-        self._stop_running_entry()
-        if self.heartbeat_update_id:
-            GLib.source_remove(self.heartbeat_update_id)
-        self.tray.cleanup()
-        self.main_window.cleanup()
-        self.db.close()
-
-    def quit(self):
-        """Quit the application."""
-        Gtk.main_quit()
+    def do_shutdown(self):
+        """Cleanup before exit (runs on quit, signals and Avsluta)."""
+        if self.db is not None:
+            self._stop_running_entry()
+            if self.heartbeat_update_id:
+                GLib.source_remove(self.heartbeat_update_id)
+            self.tray.cleanup()
+            self.main_window.cleanup()
+            self.db.close()
+        Gtk.Application.do_shutdown(self)
 
 
 def main():
     """Main entry point."""
     app = TimeTrackerApp()
-    app.run()
+    return app.run(sys.argv)
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

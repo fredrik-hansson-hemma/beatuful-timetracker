@@ -2,7 +2,7 @@
 name = "beautiful-timetracker"
 version = "0.1.0"
 description = "En enkel och elegant time-tracker för Ubuntu/Linux med GTK-gränssnitt och smart hantering av tiden när du är borta från datorn"
-authors = ["Your Name <your.email@example.com>"]
+authors = ["Fredrik Hansson"]
 readme = "README.md"
 license = "MIT"
 keywords = ["timetracker", "gtk", "productivity", "ubuntu"]

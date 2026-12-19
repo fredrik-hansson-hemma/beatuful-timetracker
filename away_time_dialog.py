@@ -5,6 +5,7 @@ from gi.repository import Gtk, GLib
 from datetime import datetime, timedelta
 from typing import Optional, Tuple
 from database import TimeTrackerDB
+from timeutil import format_duration
 
 
 class AwayTimeDialog(Gtk.Dialog):
@@ -88,12 +89,10 @@ class AwayTimeDialog(Gtk.Dialog):
             content.pack_start(header, False, False, 0)
 
         # Duration info
-        hours = int(self.away_duration.total_seconds() // 3600)
-        minutes = int((self.away_duration.total_seconds() % 3600) // 60)
-        seconds = int(self.away_duration.total_seconds() % 60)
+        away_text = format_duration(self.away_duration.total_seconds())
 
         if self.is_crash:
-            duration_text = f"Tid sedan dess: {hours}:{minutes:02d}:{seconds:02d}"
+            duration_text = f"Tid sedan dess: {away_text}"
             if self.start_time:
                 duration_label = Gtk.Label()
                 duration_label.set_markup(
@@ -102,7 +101,7 @@ class AwayTimeDialog(Gtk.Dialog):
                 duration_label.set_xalign(0)
                 content.pack_start(duration_label, False, False, 0)
         else:
-            duration_text = f"Du var borta i {hours}:{minutes:02d}:{seconds:02d}"
+            duration_text = f"Du var borta i {away_text}"
 
         duration_label = Gtk.Label(label=duration_text)
         content.pack_start(duration_label, False, False, 0)
