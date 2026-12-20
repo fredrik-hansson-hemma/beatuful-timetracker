@@ -5,16 +5,28 @@ gi.require_version('Gtk', '3.0')
 from gi.repository import Gio, Gtk, GLib
 import signal
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pydbus import SessionBus, SystemBus
 from database import TimeTrackerDB
 from main_window import MainWindow
 from away_time_dialog import AwayTimeDialog
+from idle_monitor import IdleMonitor
 from tray_indicator import TrayIndicator
 import away_time
+import tracking
 
 
 APP_ID = "io.github.fredrik_hansson_hemma.BeautifulTimeTracker"
+
+# Activity is checked this often (idle time and reminders)
+ACTIVITY_POLL_SECONDS = 10
+# No keyboard/mouse input for this long while a timer runs counts as away,
+# just like a locked screen
+IDLE_THRESHOLD = timedelta(minutes=10)
+# Input within this long means the user is back
+ACTIVE_AGAIN = timedelta(seconds=2 * ACTIVITY_POLL_SECONDS)
+# On lock, idle time longer than this is taken as away already (auto-lock)
+LOCK_IDLE_MARGIN = timedelta(minutes=1)
 
 
 class TimeTrackerApp(Gtk.Application):
@@ -34,6 +46,12 @@ class TimeTrackerApp(Gtk.Application):
         self.screensaver = None
         self._away_dialog_open = False
         self._window_shown = False
+        self.idle = None
+        self._idle_away = False  # The recorded lock_time came from idleness
+        self.reminders = tracking.ReminderTracker()
+        self.notifications = None
+        self._notification_id = 0
+        self.activity_poll_id = None
 
     def do_startup(self):
         """Set up the (primary) instance."""
@@ -57,6 +75,12 @@ class TimeTrackerApp(Gtk.Application):
 
         # Start heartbeat timer (updates every 60 seconds while tracking)
         self._start_heartbeat_timer()
+
+        # Idle detection and "no timer running" reminders
+        self.idle = IdleMonitor(self.bus)
+        self._setup_notifications()
+        self.activity_poll_id = GLib.timeout_add_seconds(ACTIVITY_POLL_SECONDS,
+                                                         self._poll_activity)
 
         # Quit cleanly (stopping the running timer) on Ctrl+C, logout and shutdown
         for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -133,6 +157,10 @@ class TimeTrackerApp(Gtk.Application):
         # Lock followed by suspend sends two lock events: keep the first time
         if state and state['active_task_id'] and not state['lock_time']:
             lock_time = datetime.now()
+            # An automatic lock comes after some idle time: the user left then
+            idle = self.idle.idle_time() if self.idle else None
+            if idle is not None and idle > LOCK_IDLE_MARGIN:
+                lock_time -= idle
             self.db.set_lock_time(lock_time)
             print(f"Active task detected, lock time recorded: {lock_time}")
 
@@ -178,7 +206,8 @@ class TimeTrackerApp(Gtk.Application):
             period.duration(now),
             is_crash=period.is_crash,
             start_time=period.away_start,
-            default_action=away_time.default_action(period, now)
+            default_action=away_time.default_action(period, now),
+            is_idle=self._idle_away and not period.is_crash
         )
         self._away_dialog_open = True
         try:
@@ -190,6 +219,7 @@ class TimeTrackerApp(Gtk.Application):
         # Time has passed while the dialog was open
         now = datetime.now()
         away_time.resolve_away_time(self.db, period, action, now, other_task_id)
+        self._idle_away = False
         print(f"Away time resolved: {action}")
 
         self.main_window.refresh()
@@ -213,6 +243,76 @@ class TimeTrackerApp(Gtk.Application):
             self.db.update_heartbeat()
 
         return True  # Continue calling
+
+    # --- Idle detection and reminders ------------------------------------------
+
+    def _poll_activity(self):
+        """Every 10 s: detect idleness while tracking, and remind when not tracking."""
+        now = datetime.now()
+        idle = self.idle.idle_time()
+        locked = self._screen_is_locked()
+        tracking_now = self.db.get_active_entry() is not None
+
+        if self._idle_away and not tracking_now:
+            # The timer was stopped meanwhile: nothing left to ask about
+            self._idle_away = False
+            self.db.clear_lock_time()
+        if tracking_now and idle is not None and not locked and not self._away_dialog_open:
+            state = self.db.get_session_state()
+            if not state['lock_time'] and idle >= IDLE_THRESHOLD:
+                # Treat the idle time like a locked screen, from the last input
+                self.db.set_lock_time(now - idle)
+                self._idle_away = True
+            elif state['lock_time'] and self._idle_away and idle < ACTIVE_AGAIN:
+                self._handle_away_period()
+
+        user_present = not locked and (idle is None or idle < IDLE_THRESHOLD)
+        if self.reminders.tick(now, tracking_now, user_present) and self.reminders_enabled():
+            self._send_reminder()
+        return True
+
+    def reminders_enabled(self) -> bool:
+        return self.db.get_setting(tracking.REMINDER_SETTING, "1") == "1"
+
+    def set_reminders_enabled(self, enabled: bool):
+        self.db.set_setting(tracking.REMINDER_SETTING, "1" if enabled else "0")
+        self.reminders.reset()
+
+    def _setup_notifications(self):
+        try:
+            self.notifications = self.bus.get('org.freedesktop.Notifications',
+                                              '/org/freedesktop/Notifications')
+            self.notifications.ActionInvoked.connect(self._on_notification_action)
+        except Exception as e:
+            print(f"Warning: notifications unavailable: {e}")
+            self.notifications = None
+
+    def _send_reminder(self):
+        """Desktop notification: no timer is running."""
+        if self.notifications is None:
+            return
+        recent = self.db.get_recent_tasks(1)
+        actions = []
+        if recent:
+            actions += [f"start:{recent[0]['id']}", f"Starta {recent[0]['name']}"]
+        actions += ["default", "Öppna Time Tracker"]
+        minutes = int(tracking.FIRST_REMINDER.total_seconds() // 60)
+        try:
+            self._notification_id = self.notifications.Notify(
+                "Time Tracker", self._notification_id, "org.gnome.clocks",
+                "Ingen timer går",
+                f"Du har använt datorn i minst {minutes} minuter utan att logga tid.",
+                actions, {}, -1)
+        except Exception as e:
+            print(f"Warning: could not show notification: {e}")
+
+    def _on_notification_action(self, notification_id, action):
+        if notification_id != self._notification_id:
+            return
+        if action.startswith("start:"):
+            self.main_window.start_tracking(int(action.split(":", 1)[1]))
+        else:
+            self.activate()
 
     def _on_quit_signal(self):
         """Handle a termination signal."""
@@ -240,6 +340,8 @@ class TimeTrackerApp(Gtk.Application):
             self._stop_running_entry()
             if self.heartbeat_update_id:
                 GLib.source_remove(self.heartbeat_update_id)
+            if self.activity_poll_id:
+                GLib.source_remove(self.activity_poll_id)
             self.tray.cleanup()
             self.main_window.cleanup()
             self.db.close()

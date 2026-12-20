@@ -13,7 +13,7 @@ class AwayTimeDialog(Gtk.Dialog):
 
     def __init__(self, db: TimeTrackerDB, task_name: str, away_duration: timedelta,
                  is_crash: bool = False, start_time: Optional[datetime] = None,
-                 default_action: str = 'continue'):
+                 default_action: str = 'continue', is_idle: bool = False):
         """Initialize the away time dialog.
 
         Args:
@@ -21,6 +21,7 @@ class AwayTimeDialog(Gtk.Dialog):
             task_name: Name of the task that was active
             away_duration: How long the user was away
             is_crash: True if this is crash recovery, False if unlock from lock screen
+            is_idle: True if the user was idle (no input) without locking
             default_action: Pre-selected choice, also used on Esc/Cancel
                             ('continue' or 'skip')
             start_time: When the away period began (lock time, or estimated
@@ -37,6 +38,7 @@ class AwayTimeDialog(Gtk.Dialog):
         self.task_name = task_name
         self.away_duration = away_duration
         self.is_crash = is_crash
+        self.is_idle = is_idle
         self.default_action = default_action
         self.start_time = start_time
         self.result_task_id = None
@@ -101,7 +103,11 @@ class AwayTimeDialog(Gtk.Dialog):
                 duration_label.set_xalign(0)
                 content.pack_start(duration_label, False, False, 0)
         else:
-            duration_text = f"Du var borta i {away_text}"
+            since = f" (sedan {self.start_time:%H:%M})" if self.start_time else ""
+            if self.is_idle:
+                duration_text = f"Du har inte använt datorn på {away_text}{since}"
+            else:
+                duration_text = f"Du var borta i {away_text}{since}"
 
         duration_label = Gtk.Label(label=duration_text)
         content.pack_start(duration_label, False, False, 0)

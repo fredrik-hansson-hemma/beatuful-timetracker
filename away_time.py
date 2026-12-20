@@ -119,7 +119,11 @@ def resolve_away_time(db: TimeTrackerDB, period: AwayPeriod, action: str,
         db.stop_time_entry(period.entry_id, period.away_start)
         away_entry = db.start_time_entry(other_task_id, period.away_start)
         db.stop_time_entry(away_entry, now)
-        db.start_time_entry(period.task_id, now)
+        resumed = db.start_time_entry(period.task_id, now)
+        # The work goes on, so its note goes along
+        original = db.get_entry(period.entry_id)
+        if original is not None and original['note']:
+            db.set_entry_note(resumed, original['note'])
     elif action == SKIP:
         db.stop_time_entry(period.entry_id, period.away_start)
     else:

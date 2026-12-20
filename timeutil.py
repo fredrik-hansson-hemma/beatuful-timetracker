@@ -5,7 +5,7 @@ aware datetimes so that a DST change during an entry gives the real elapsed
 time, not the wall-clock difference.
 """
 from datetime import date, datetime, timedelta
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 DISPLAY_FORMAT = "%Y-%m-%d %H:%M:%S"
 
@@ -73,13 +73,33 @@ def complete_datetime_text(text: str, default_date: str) -> str:
     return f"{default_date} {smart_format_time(text)}"
 
 
-def period_range(period: str, today: date) -> Tuple[Optional[datetime], Optional[datetime]]:
-    """First and last day (as midnight datetimes) of a period filter."""
-    midnight = datetime.combine(today, datetime.min.time())
-    if period == "today":
+def period_range(period: str, anchor: date) -> Tuple[Optional[datetime], Optional[datetime]]:
+    """First and last day (as midnight datetimes) of the period containing anchor."""
+    midnight = datetime.combine(anchor, datetime.min.time())
+    if period in ("today", "day"):
         return midnight, midnight
     if period == "week":
-        return midnight - timedelta(days=today.weekday()), midnight
+        monday = midnight - timedelta(days=anchor.weekday())
+        return monday, monday + timedelta(days=6)
     if period == "month":
-        return midnight.replace(day=1), midnight
+        first = midnight.replace(day=1)
+        next_first = (first + timedelta(days=32)).replace(day=1)
+        return first, next_first - timedelta(days=1)
     return None, None
+
+
+def shift_period(period: str, anchor: date, steps: int) -> date:
+    """Move anchor by a number of days, weeks or months."""
+    if period in ("today", "day"):
+        return anchor + timedelta(days=steps)
+    if period == "week":
+        return anchor + timedelta(weeks=steps)
+    if period == "month":
+        month_index = anchor.year * 12 + anchor.month - 1 + steps
+        return date(month_index // 12, month_index % 12 + 1, 1)
+    return anchor
+
+
+def days_in_range(start: date, end: date) -> List[date]:
+    """All dates from start to end, inclusive."""
+    return [start + timedelta(days=i) for i in range((end - start).days + 1)]

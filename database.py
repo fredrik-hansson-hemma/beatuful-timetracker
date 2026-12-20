@@ -88,6 +88,14 @@ class TimeTrackerDB:
             )
         """)
 
+        # Simple key/value settings
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT
+            )
+        """)
+
         # Initialize session state if not exists
         cursor.execute("""
             INSERT OR IGNORE INTO session_state (id) VALUES (1)
@@ -577,6 +585,21 @@ class TimeTrackerDB:
 
         self.conn.commit()
         return cursor.rowcount > 0
+
+    def set_entry_note(self, entry_id: int, note: Optional[str]) -> None:
+        """Set the note of an entry (e.g. while it is running)."""
+        self.conn.execute("UPDATE time_entries SET note = ? WHERE id = ?",
+                          (note or None, entry_id))
+        self.conn.commit()
+
+    def get_setting(self, key: str, default: Optional[str] = None) -> Optional[str]:
+        row = self.conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return row['value'] if row else default
+
+    def set_setting(self, key: str, value: str) -> None:
+        self.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                          (key, value))
+        self.conn.commit()
 
     def get_session_state(self) -> Optional[sqlite3.Row]:
         """Get current session state."""

@@ -63,6 +63,12 @@ class TrayIndicator:
         self.menu.append(self.stop_item)
         self.menu.append(Gtk.SeparatorMenuItem())
 
+        self.remind_item = Gtk.CheckMenuItem(label="Påminn när ingen timer går")
+        self.remind_item.set_active(self.app.reminders_enabled())
+        self.remind_item.connect("toggled", lambda item: self.app.set_reminders_enabled(item.get_active()))
+        self.menu.append(self.remind_item)
+        self.menu.append(Gtk.SeparatorMenuItem())
+
         quit_item = Gtk.MenuItem(label="Avsluta")
         quit_item.connect("activate", lambda _w: self.app.quit())
         self.menu.append(quit_item)

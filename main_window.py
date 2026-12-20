@@ -3,22 +3,33 @@ import sqlite3
 import gi
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gtk, Gdk, GLib
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from categories_window import CategoriesWindow
 from database import TimeTrackerDB
 from edit_entry_dialog import EditEntryDialog
-from report import entry_seconds, summarize, write_csv
+from grid_dialog import GridDialog
+from report import daily_grid, entry_seconds, summarize, write_csv
 from report_dialog import ReportDialog
 from tasks_window import TasksWindow
-from timeutil import format_duration, format_timestamp, period_range
-from ui_helpers import confirm, show_error
+from timeutil import format_duration, format_timestamp, period_range, shift_period
+import tracking
+from ui_helpers import add_labeled, confirm, form_dialog, show_error
 
 RECENT_TASK_COUNT = 5
 
 # Period filters: id -> label
-PERIODS = [("today", "Idag"), ("week", "Denna vecka"), ("month", "Denna månad"), ("all", "Allt")]
+PERIODS = [("day", "Dag"), ("week", "Vecka"), ("month", "Månad"),
+           ("custom", "Intervall…"), ("all", "Allt")]
+MONTHS = ["januari", "februari", "mars", "april", "maj", "juni", "juli",
+          "augusti", "september", "oktober", "november", "december"]
+# The timesheet grid shows one column per day
+MAX_GRID_DAYS = 62
+NOTE_SAVE_DELAY_MS = 800
+FROM_TOOLTIP = ("Lämna tomt för att starta nu. Bytte du uppgift tidigare? Skriv när: "
+                "ett klockslag (13:40) eller antal minuter sedan (-15). "
+                "Den pågående tidsinmatningen avslutas då vid den tiden.")
 
 # Entries store columns
 COL_ID, COL_TASK, COL_START, COL_END, COL_DURATION, COL_NOTE = range(6)
@@ -36,10 +47,17 @@ class MainWindow(Gtk.Window):
         self.timer_label_update_id = None
         self.tray = None  # Set by TimeTrackerApp
 
-        # Entries filter
-        self.period = "today"
+        # Entries filter: a period type and a date inside it
+        self.period = "day"
+        self.anchor = date.today()
+        self.custom_range = (date.today(), date.today())
         self.filter_task_id = None
         self._today = date.today()
+        self._setting_period = False
+
+        # Note of the running entry
+        self._note_entry_id = None
+        self._note_save_id = None
 
         # Totals of the entries shown, for the live summary
         self._summary_stored_seconds = 0
@@ -53,6 +71,7 @@ class MainWindow(Gtk.Window):
         self.connect("delete-event", self._on_delete_event)
 
         self._build_ui()
+        self._update_period_controls()
         self.refresh()
         self._start_timer_update()
 
@@ -121,6 +140,14 @@ class MainWindow(Gtk.Window):
         self.task_search_entry.connect("focus-out-event", self._on_task_search_focus_out)
         self.task_completion.connect("match-selected", self._on_task_completion_match)
 
+        search_box.pack_start(Gtk.Label(label="från"), False, False, 0)
+        self.from_entry = Gtk.Entry()
+        self.from_entry.set_placeholder_text("nu")
+        self.from_entry.set_width_chars(9)
+        self.from_entry.set_tooltip_text(FROM_TOOLTIP)
+        self.from_entry.connect("activate", self._on_from_activate)
+        search_box.pack_start(self.from_entry, False, False, 0)
+
         # Quick-start buttons for recently used tasks
         recent_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
         box.pack_start(recent_box, False, False, 0)
@@ -133,13 +160,24 @@ class MainWindow(Gtk.Window):
         self.recent_flow.set_homogeneous(False)
         recent_box.pack_start(self.recent_flow, True, True, 0)
 
+        note_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        box.pack_start(note_box, False, False, 0)
+        note_box.pack_start(Gtk.Label(label="Anteckning:"), False, False, 0)
+        self.note_entry = Gtk.Entry()
+        self.note_entry.set_placeholder_text("Vad gör du? (sparas på den pågående tidsinmatningen)")
+        self.note_entry.connect("changed", self._on_note_changed)
+        self.note_entry.connect("activate", lambda _e: self._save_note())
+        self.note_entry.connect("focus-out-event", lambda *_a: self._save_note() or False)
+        note_box.pack_start(self.note_entry, True, True, 0)
+
         self.timer_label = Gtk.Label()
         self._set_timer_text(format_duration(0, pad_hours=True))
         box.pack_start(self.timer_label, False, False, 5)
 
         self.stop_button = Gtk.Button(label="Stoppa tidsinmatning")
         self.stop_button.set_sensitive(False)
-        self.stop_button.connect("clicked", lambda _b: self.stop_tracking())
+        self.stop_button.set_tooltip_text("Står det en tid i \"från\" avslutas tidsinmatningen då")
+        self.stop_button.connect("clicked", lambda _b: self._stop_from_ui())
         box.pack_start(self.stop_button, False, False, 5)
 
         return frame
@@ -151,21 +189,46 @@ class MainWindow(Gtk.Window):
 
         filter_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
         box.pack_start(filter_box, False, False, 0)
-        filter_box.pack_start(Gtk.Label(label="Period:"), False, False, 0)
 
         # Toggle-style radio buttons, so the chosen period is visible
+        period_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        period_box.get_style_context().add_class("linked")
+        filter_box.pack_start(period_box, False, False, 0)
         group = None
         self.period_buttons = {}
         for period_id, label in PERIODS:
             button = Gtk.RadioButton.new_with_label_from_widget(group, label)
             button.set_mode(False)
             button.connect("toggled", self._on_period_toggled, period_id)
-            filter_box.pack_start(button, False, False, 0)
+            period_box.pack_start(button, False, False, 0)
             self.period_buttons[period_id] = button
             group = group or button
+        self.period_buttons["custom"].connect("clicked", self._on_custom_clicked)
 
+        nav_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        nav_box.get_style_context().add_class("linked")
+        nav_box.set_margin_start(10)
+        filter_box.pack_start(nav_box, False, False, 0)
+        self.prev_button = Gtk.Button.new_from_icon_name("go-previous-symbolic", Gtk.IconSize.BUTTON)
+        self.prev_button.set_tooltip_text("Föregående period")
+        self.prev_button.connect("clicked", lambda _b: self._shift_period(-1))
+        nav_box.pack_start(self.prev_button, False, False, 0)
+        self.next_button = Gtk.Button.new_from_icon_name("go-next-symbolic", Gtk.IconSize.BUTTON)
+        self.next_button.set_tooltip_text("Nästa period")
+        self.next_button.connect("clicked", lambda _b: self._shift_period(1))
+        nav_box.pack_start(self.next_button, False, False, 0)
+        self.current_button = Gtk.Button(label="Nu")
+        self.current_button.set_tooltip_text("Gå till dagens period")
+        self.current_button.connect("clicked", lambda _b: self._go_to_current())
+        nav_box.pack_start(self.current_button, False, False, 0)
+
+        self.period_label = Gtk.Label()
+        self.period_label.set_margin_start(10)
+        filter_box.pack_start(self.period_label, False, False, 0)
+
+        filter_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        box.pack_start(filter_box, False, False, 0)
         task_filter_label = Gtk.Label(label="Uppgift:")
-        task_filter_label.set_margin_start(20)
         filter_box.pack_start(task_filter_label, False, False, 0)
 
         self.task_filter_entry = Gtk.SearchEntry()
@@ -226,6 +289,11 @@ class MainWindow(Gtk.Window):
         export_button.connect("clicked", lambda _b: self._export_csv())
         actions.pack_end(export_button, False, False, 0)
 
+        grid_button = Gtk.Button(label="Tidrapport per dag…")
+        grid_button.set_tooltip_text("Timmar per uppgift och dag, att föra över till ett tidrapportsystem")
+        grid_button.connect("clicked", lambda _b: self._show_grid())
+        actions.pack_end(grid_button, False, False, 0)
+
         report_button = Gtk.Button(label="Sammanställning…")
         report_button.set_tooltip_text("Total tid per kategori och uppgift för filtret")
         report_button.connect("clicked", lambda _b: self._show_report())
@@ -269,7 +337,7 @@ class MainWindow(Gtk.Window):
                               else Gtk.ReliefStyle.NORMAL)
             button.set_sensitive(task['id'] != self.current_task_id)
             button.set_tooltip_text(f"Börja logga tid på {task['name']}")
-            button.connect("clicked", lambda _b, task_id=task['id']: self.start_tracking(task_id))
+            button.connect("clicked", lambda _b, task_id=task['id']: self._start_from_ui(task_id))
             self.recent_flow.add(button)
         self.recent_flow.show_all()
 
@@ -281,12 +349,46 @@ class MainWindow(Gtk.Window):
         if not self.user_is_typing:
             self.task_search_entry.set_text(active_entry['task_name'] if active_entry else "")
         self.stop_button.set_sensitive(active_entry is not None)
+        self._load_note(active_entry)
+
+    def _load_note(self, active_entry):
+        """Show the running entry's note, unless the user is editing it."""
+        entry_id = active_entry['id'] if active_entry else None
+        self.note_entry.set_sensitive(entry_id is not None)
+        if entry_id == self._note_entry_id and self.note_entry.has_focus():
+            return
+        if entry_id != self._note_entry_id:
+            self._save_note()  # Pending edits belong to the previous entry
+        self._note_entry_id = entry_id
+        self._loading_note = True
+        self.note_entry.set_text((active_entry['note'] or "") if active_entry else "")
+        self._loading_note = False
+
+    def _on_note_changed(self, entry):
+        if getattr(self, "_loading_note", False) or self._note_entry_id is None:
+            return
+        if self._note_save_id:
+            GLib.source_remove(self._note_save_id)
+        self._note_save_id = GLib.timeout_add(NOTE_SAVE_DELAY_MS, self._save_note)
+
+    def _save_note(self):
+        if self._note_save_id:
+            GLib.source_remove(self._note_save_id)
+            self._note_save_id = None
+        if self._note_entry_id is None:
+            return False
+        entry = self.db.get_entry(self._note_entry_id)
+        text = self.note_entry.get_text().strip()
+        if entry is not None and (entry['note'] or "") != text:
+            self.db.set_entry_note(self._note_entry_id, text)
+            self._refresh_entries()
+        return False
 
     def _refresh_entries(self):
         """Reload the entries list and the summary for the current filter."""
         self.entries_store.clear()
         self._running_row_ref = None
-        start_date, end_date = period_range(self.period, self._today)
+        start_date, end_date = self._range()
         entries = self.db.get_entries(start_date=start_date, end_date=end_date,
                                       task_id=self.filter_task_id)
 
@@ -313,13 +415,34 @@ class MainWindow(Gtk.Window):
 
         self._update_summary()
 
+    def _range(self):
+        """First and last day (midnight datetimes) of the filter, or (None, None)."""
+        if self.period == "custom":
+            first, last = self.custom_range
+            return (datetime.combine(first, datetime.min.time()),
+                    datetime.combine(last, datetime.min.time()))
+        return period_range(self.period, self.anchor)
+
+    def _period_title(self) -> str:
+        """Human-readable name of the filter period, e.g. "vecka 51, 14–20 dec 2026"."""
+        start, end = self._range()
+        if start is None:
+            return "allt"
+        if self.period == "day":
+            if start.date() == self._today:
+                return "idag"
+            if start.date() == self._today - timedelta(days=1):
+                return "igår"
+            return f"{start:%Y-%m-%d}"
+        if self.period == "week":
+            week = start.isocalendar()[1]
+            return f"vecka {week}, {start:%Y-%m-%d} – {end:%Y-%m-%d}"
+        if self.period == "month":
+            return f"{MONTHS[start.month - 1]} {start.year}"
+        return f"{start:%Y-%m-%d} – {end:%Y-%m-%d}"
+
     def _summary_label_text(self) -> str:
-        start_date, end_date = period_range(self.period, self._today)
-        if self.period == "today":
-            return "Totalt idag"
-        if start_date is None:
-            return "Totalt (allt)"
-        return f"Totalt {start_date:%Y-%m-%d} – {end_date:%Y-%m-%d}"
+        return f"Totalt {self._period_title()}"
 
     def _update_summary(self):
         """Update the total, including the running entry up to now."""
@@ -353,7 +476,12 @@ class MainWindow(Gtk.Window):
         # Resync when the active entry changed elsewhere (tray, dialogs,
         # edits), or when the day changed (the "today" filter moves along).
         active_id = active_entry['id'] if active_entry else None
-        if active_id != self.current_entry_id or date.today() != self._today:
+        if date.today() != self._today:
+            if self.anchor == self._today:
+                self.anchor = date.today()  # Showing "today" keeps showing today
+            self._notify_changed()
+            self._update_period_controls()
+        elif active_id != self.current_entry_id:
             self._notify_changed()
 
         self._set_timer_text(format_duration(entry_seconds(active_entry) if active_entry else 0,
@@ -363,23 +491,56 @@ class MainWindow(Gtk.Window):
 
     # --- Starting and stopping --------------------------------------------------
 
-    def _stop_active_entry(self):
-        """Stop the running entry, as recorded in the database (not a cached id)."""
-        active_entry = self.db.get_active_entry()
-        if active_entry:
-            self.db.stop_time_entry(active_entry['id'])
-
-    def start_tracking(self, task_id: int):
-        """Start tracking time for a task, stopping any running entry first."""
-        self._stop_active_entry()
-        self.db.start_time_entry(task_id)
+    def start_tracking(self, task_id: int, start: Optional[datetime] = None) -> bool:
+        """Start tracking a task from start (default now), stopping any running entry there."""
+        self._save_note()
+        try:
+            tracking.switch_task(self.db, task_id, start)
+        except tracking.SwitchError as e:
+            show_error(self, "Kunde inte starta uppgiften", str(e))
+            return False
         self.user_is_typing = False
         self._notify_changed()
+        return True
 
-    def stop_tracking(self):
-        """Stop tracking the current task."""
-        self._stop_active_entry()
+    def stop_tracking(self, end: Optional[datetime] = None) -> bool:
+        """Stop tracking the current task at end (default now)."""
+        self._save_note()
+        try:
+            tracking.stop_tracking(self.db, end)
+        except tracking.SwitchError as e:
+            show_error(self, "Kunde inte stoppa", str(e))
+            return False
         self._notify_changed()
+        return True
+
+    def _from_time(self):
+        """The time in the "från" field; raises SwitchError (shown to the user)."""
+        return tracking.parse_start_time(self.from_entry.get_text(), datetime.now())
+
+    def _start_from_ui(self, task_id: int):
+        """Start a task from the window, using the "från" time if given."""
+        try:
+            start = self._from_time()
+        except tracking.SwitchError as e:
+            show_error(self, "Ogiltig starttid", str(e))
+            return
+        if self.start_tracking(task_id, start):
+            self.from_entry.set_text("")
+
+    def _stop_from_ui(self):
+        try:
+            end = self._from_time()
+        except tracking.SwitchError as e:
+            show_error(self, "Ogiltig tid", str(e))
+            return
+        if self.stop_tracking(end):
+            self.from_entry.set_text("")
+
+    def _on_from_activate(self, entry):
+        """Enter in the "från" field starts the task typed in the task field."""
+        if self.task_search_entry.get_text().strip():
+            self._on_task_search_activate(self.task_search_entry)
 
     # --- Task entry field ------------------------------------------------------------
 
@@ -393,7 +554,7 @@ class MainWindow(Gtk.Window):
         return False
 
     def _on_task_completion_match(self, completion, model, tree_iter):
-        self.start_tracking(model[tree_iter][0])
+        self._start_from_ui(model[tree_iter][0])
         return True
 
     def _on_task_search_activate(self, entry):
@@ -407,7 +568,9 @@ class MainWindow(Gtk.Window):
         if matching_task is None:
             self._ask_create_new_task(text)
         elif matching_task['active']:
-            self.start_tracking(matching_task['id'])
+            if matching_task['id'] == self.current_task_id and not self.from_entry.get_text().strip():
+                return  # Already running
+            self._start_from_ui(matching_task['id'])
         else:
             self._ask_activate_task(matching_task)
 
@@ -421,7 +584,7 @@ class MainWindow(Gtk.Window):
                    f"Uppgiften \"{task['name']}\" finns men är inaktiverad.\n"
                    f"Vill du aktivera den och börja logga tid på den?"):
             self.db.activate_task(task['id'])
-            self.start_tracking(task['id'])
+            self._start_from_ui(task['id'])
         else:
             self._restore_task_field()
 
@@ -472,14 +635,76 @@ class MainWindow(Gtk.Window):
                        f"Det finns redan en uppgift som heter \"{task_name}\".")
             self._restore_task_field()
             return
-        self.start_tracking(task_id)
+        self._start_from_ui(task_id)
 
     # --- Entries filter -------------------------------------------------------------
 
     def _on_period_toggled(self, button, period_id):
-        if button.get_active():
-            self.period = period_id
+        if not button.get_active() or self._setting_period or period_id == "custom":
+            return
+        self.period = period_id
+        self._update_period_controls()
+        self._refresh_entries()
+
+    def _on_custom_clicked(self, button):
+        """Ask for a date range; on cancel, go back to the previous period."""
+        if self._setting_period:
+            return
+        if self._ask_custom_range():
+            self.period = "custom"
             self._refresh_entries()
+        self._update_period_controls()
+
+    def _ask_custom_range(self) -> bool:
+        dialog = form_dialog(self, "Välj intervall", "Visa")
+        content = dialog.get_content_area()
+        start, end = self._range()
+        if start is None:
+            start = end = datetime.combine(self._today, datetime.min.time())
+        from_entry = add_labeled(content, "Från och med (ÅÅÅÅ-MM-DD):", Gtk.Entry(text=f"{start:%Y-%m-%d}"))
+        to_entry = add_labeled(content, "Till och med (ÅÅÅÅ-MM-DD):", Gtk.Entry(text=f"{end:%Y-%m-%d}"))
+        to_entry.set_activates_default(True)
+        from_entry.set_activates_default(True)
+        dialog.show_all()
+        try:
+            while dialog.run() == Gtk.ResponseType.OK:
+                try:
+                    first = date.fromisoformat(from_entry.get_text().strip())
+                    last = date.fromisoformat(to_entry.get_text().strip())
+                except ValueError:
+                    show_error(dialog, "Ogiltigt datum", "Skriv datum som ÅÅÅÅ-MM-DD.")
+                    continue
+                if last < first:
+                    show_error(dialog, "Ogiltigt intervall", "Slutdatum är före startdatum.")
+                    continue
+                self.custom_range = (first, last)
+                return True
+            return False
+        finally:
+            dialog.destroy()
+
+    def _update_period_controls(self):
+        """Sync the period buttons, arrows and period label with the filter."""
+        self._setting_period = True
+        self.period_buttons[self.period].set_active(True)
+        self._setting_period = False
+        navigable = self.period in ("day", "week", "month")
+        self.prev_button.set_sensitive(navigable)
+        self.next_button.set_sensitive(navigable)
+        self.current_button.set_sensitive(
+            navigable and period_range(self.period, self.anchor) != period_range(self.period, self._today))
+        title = self._period_title()
+        self.period_label.set_markup(f"<b>{GLib.markup_escape_text(title[:1].upper() + title[1:])}</b>")
+
+    def _shift_period(self, steps: int):
+        self.anchor = shift_period(self.period, self.anchor, steps)
+        self._update_period_controls()
+        self._refresh_entries()
+
+    def _go_to_current(self):
+        self.anchor = self._today
+        self._update_period_controls()
+        self._refresh_entries()
 
     def _set_task_filter(self, task_id: Optional[int]):
         if task_id != self.filter_task_id:
@@ -506,7 +731,7 @@ class MainWindow(Gtk.Window):
         return True
 
     def _current_filter_entries(self):
-        start_date, end_date = period_range(self.period, self._today)
+        start_date, end_date = self._range()
         return self.db.get_entries(start_date=start_date, end_date=end_date,
                                    task_id=self.filter_task_id)
 
@@ -609,8 +834,7 @@ class MainWindow(Gtk.Window):
             show_error(self, "Inget att exportera", "Det finns inga tidsinmatningar i filtret.")
             return
 
-        start_date, end_date = period_range(self.period, self._today)
-        suffix = f"{start_date:%Y-%m-%d}_{end_date:%Y-%m-%d}" if start_date else "allt"
+        suffix = self._file_suffix()
 
         chooser = Gtk.FileChooserNative.new("Exportera tidsinmatningar", self,
                                             Gtk.FileChooserAction.SAVE, "Spara", "Avbryt")
@@ -628,6 +852,26 @@ class MainWindow(Gtk.Window):
                 write_csv(entries, out)
         except OSError as e:
             show_error(self, "Kunde inte spara filen", str(e))
+
+    def _file_suffix(self) -> str:
+        start_date, end_date = self._range()
+        return f"{start_date:%Y-%m-%d}_{end_date:%Y-%m-%d}" if start_date else "allt"
+
+    def _show_grid(self):
+        start_date, end_date = self._range()
+        if start_date is None or (end_date - start_date).days + 1 > MAX_GRID_DAYS:
+            show_error(self, "Perioden är för lång",
+                       "Tidrapporten visar en kolumn per dag. Välj dag, vecka, månad "
+                       "eller ett intervall på högst två månader.")
+            return
+        # From the day before, so an entry running past midnight is included
+        entries = self.db.get_entries(start_date=start_date - timedelta(days=1), end_date=end_date,
+                                      task_id=self.filter_task_id)
+        grid = daily_grid(entries, start_date.date(), end_date.date())
+        title = f"Tidrapport {self._period_title()}"
+        dialog = GridDialog(self, title, grid, self._file_suffix())
+        dialog.run_dialog()
+        dialog.destroy()
 
     def _show_report(self):
         entries = self._current_filter_entries()
@@ -651,5 +895,6 @@ class MainWindow(Gtk.Window):
 
     def cleanup(self):
         """Cleanup before closing."""
+        self._save_note()
         if self.timer_label_update_id:
             GLib.source_remove(self.timer_label_update_id)

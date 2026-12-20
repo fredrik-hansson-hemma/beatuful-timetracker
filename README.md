@@ -9,8 +9,14 @@ En enkel och elegant time-tracker för Ubuntu/Linux med GTK-gränssnitt och smar
 - **Kategorier**: Organisera uppgifter i kategorier för bättre rapportering (Fakturerbar tid, Utbildning, etc.)
 - **Hantera uppgifter**: Skapa, editera, inaktivera och ta bort uppgifter med sökfunktion och kategorival
 - **Snabbval**: Knappar för de senast använda uppgifterna, så du kan byta uppgift med ett klick
+- **Byt uppgift i efterhand**: "Jag bytte till mötet för 20 minuter sedan": skriv `-20` eller `13:40` i fältet "från" så avslutas den pågående tidsinmatningen då och den nya börjar då
+- **Anteckning medan du arbetar**: Skriv vad du gör direkt på den pågående tidsinmatningen
 - **Hantera tidsinmatningar**: Visa, lägga till i efterhand, redigera och ta bort tidsinmatningar med filter för period och uppgift
+- **Bläddra mellan perioder**: Dag, vecka, månad eller valfritt intervall, med pilar till föregående och nästa
+- **Tidrapport per dag**: Timmar per uppgift och veckodag, att föra över till ett tidrapportsystem
 - **Sammanställning och export**: Total tid per kategori och uppgift, och export till CSV för Excel/LibreOffice
+- **Inaktivitet**: Har du inte rört tangentbord eller mus på 10 minuter medan en timer går behandlas det som att du låst skärmen
+- **Påminnelse**: En notis om du använder datorn utan att någon timer går
 - **Smart unlock-hantering**: När du låser datorn och sedan loggar in igen får du en dialog som frågar vad du vill göra med tiden du var borta
 - **Tid när programmet inte var igång**: Om programmet dog med en timer igång (krasch, strömavbrott) frågar programmet vid nästa start vad som ska hända med tiden däremellan
 - **System tray-integration**: Timern syns direkt i toppanelen, och du kan byta uppgift från menyn
@@ -27,6 +33,8 @@ När du kommer tillbaka till datorn efter att ha låst den (i mer än en minut) 
   1. **Fortsätt logga på samma uppgift** - tiden du var borta räknas på uppgiften
   2. **Logga på en annan uppgift** - tiden du var borta loggas på vald uppgift, och timern fortsätter sedan på den ursprungliga uppgiften
   3. **Logga inte tiden** - timern stoppas vid tidpunkten då du låste datorn
+
+Samma dialog visas om du **inte har använt datorn på 10 minuter** utan att låsa den. Tiden räknas då från din senaste tangent- eller mustryckning. Spelar ett program upp video eller pågår ett videomöte (program som hindrar skärmsläckaren) räknas du inte som inaktiv. Låses skärmen automatiskt efter en stunds inaktivitet räknas bortatiden från när du slutade använda datorn, inte från låsningen.
 
 **Förval:** Var du borta i högst 3 timmar är "Fortsätt logga" förvalt. Var du borta längre än så är det troligare en natt än en paus, och då är "Logga inte tiden" förvalt. Dialogen talar om det med en rad under alternativen. Stänger du dialogen med Esc eller Avbryt används förvalet.
 
@@ -60,7 +68,7 @@ Ett dedikerat fönster för att hantera alla dina uppgifter:
 
 ### Tidsinmatningar i huvudfönstret
 Under "Tidsinmatningar" i huvudfönstret:
-- **Periodfilter**: Idag (standard), Denna vecka, Denna månad, Allt. "Idag" följer med över midnatt om programmet är igång.
+- **Periodfilter**: Dag (standard), Vecka, Månad, Intervall… och Allt. Med pilarna bläddrar du till föregående eller nästa dag/vecka/månad, och **Nu** går tillbaka till dagens period. Perioden står i klartext, t.ex. "Vecka 51, 2026-12-14 – 2026-12-20". Visar du idag följer filtret med över midnatt.
 - **Uppgiftsfilter**: Skriv uppgiftens namn (med autokomplettering, även inaktiva uppgifter)
 - **Lista**: Visar uppgift, starttid, sluttid, varaktighet och anteckning. En pågående tidsinmatning räknas upp live.
 - **Summering**: Total tid för filtret, inklusive den pågående tidsinmatningen, uppdateras varje sekund
@@ -70,6 +78,7 @@ Under "Tidsinmatningar" i huvudfönstret:
   - Du varnas om tiden överlappar andra tidsinmatningar (då skulle samma tid räknas två gånger)
 - **Ta bort**: Knappen, Delete-tangenten eller högerklick
 - **Sammanställning…**: Total tid, timmar och andel per kategori och uppgift för filtret
+- **Tidrapport per dag…**: Uppgifter som rader och dagar som kolumner, med summor per dag och uppgift, i decimaltimmar (`1,50`). Fungerar för perioder på högst två månader och kan exporteras som CSV. En tidsinmatning som går över midnatt delas mellan dagarna.
 - **Exportera CSV…**: Sparar filtrets tidsinmatningar med kolumnerna Datum, Uppgift, Kategori, Start, Slut, Timmar, Varaktighet och Anteckning. Semikolon och decimalkomma, så att filen öppnas rätt i Excel och LibreOffice med svenska inställningar.
 
 ### System Tray
@@ -81,8 +90,12 @@ Programmet ligger i toppanelen och ger dig:
   - Visa/dölj huvudfönster
   - Starta tidsinmatning, eller **Byt uppgift** när en pågår (den aktiva är markerad med ●)
   - Stoppa pågående tidsinmatning
+  - **Påminn när ingen timer går** (av/på)
   - Avsluta programmet
 - **Minimalt fotavtryck**: Huvudfönstret kan stängas medan timern fortsätter i bakgrunden
+
+### Påminnelse när ingen timer går
+Använder du datorn i 15 minuter utan att någon timer går visas en notis, med en knapp för att starta den senast använda uppgiften. Därefter påminns du var 30:e minut. Bara tid då du faktiskt använder datorn räknas (inte låst skärm eller inaktivitet), och bara vardagar 07–18. Påminnelsen stängs av och på i tray-menyn.
 
 ### När programmet avslutas
 - **Avsluta** (från tray-menyn), utloggning och avstängning **stoppar den pågående timern**. Var skärmen låst stoppas den vid låsningen, så den låsta tiden loggas inte.
@@ -148,8 +161,18 @@ Eller hitta det i din applikationsmeny under "Beautiful Time Tracker".
 
 Du kan också starta eller byta uppgift från tray-menyn. Startar du en ny uppgift stoppas den som pågår automatiskt.
 
+### Byta uppgift i efterhand
+Glömde du byta uppgift när du gick över till något annat? Skriv när du bytte i fältet **från** bredvid uppgiftsfältet innan du startar uppgiften:
+- `-20` eller `20 min`: för 20 minuter sedan
+- `13:40` eller `9`: klockslag idag (ett klockslag senare än nu tolkas som igår)
+
+Den pågående tidsinmatningen avslutas vid den tiden och den nya börjar då. Fältet töms efteråt. Pågår ingen timer får tiden inte överlappa tid som redan är loggad.
+
+### Anteckning
+Skriv i fältet **Anteckning** vad du gör. Den sparas automatiskt på den pågående tidsinmatningen och syns i listan och i CSV-exporten.
+
 ### Stoppa tidsinmatning
-Klicka "Stoppa tidsinmatning" i huvudfönstret eller i tray-menyn.
+Klicka "Stoppa tidsinmatning" i huvudfönstret eller i tray-menyn. Står det en tid i fältet **från** (t.ex. `17:00` om du glömde stoppa när du gick) avslutas tidsinmatningen då.
 
 ### Hantera kategorier
 1. Klicka på "Hantera kategorier" i huvudfönstret
@@ -174,14 +197,15 @@ Klicka "Stoppa tidsinmatning" i huvudfönstret eller i tray-menyn.
 5. Klicka "Lägg till" för att skapa en ny uppgift (välj kategori vid skapande)
 
 ### Hantera tidsinmatningar
-1. Välj period (Idag, Denna vecka, Denna månad, Allt) och eventuellt en uppgift under "Tidsinmatningar"
+1. Välj period (Dag, Vecka, Månad, Intervall…, Allt), bläddra med pilarna, och välj eventuellt en uppgift under "Tidsinmatningar"
 2. Markera en tidsinmatning och klicka **Editera** eller **Ta bort** (eller dubbelklicka / tryck Delete)
 3. Klicka **Lägg till tid…** för att logga tid i efterhand
 
 ### Rapportera tid
-1. Välj period och eventuellt uppgift
-2. Klicka **Sammanställning…** för att se tid per kategori och uppgift, eller
-3. Klicka **Exportera CSV…** för att få en fil att klistra in i en tidrapport eller faktura
+1. Välj period och eventuellt uppgift. Ska du fylla i förra veckans tidrapport: välj **Vecka** och klicka på vänsterpilen.
+2. Klicka **Tidrapport per dag…** för att se timmar per uppgift och dag, i samma form som de flesta tidrapportsystem, eller
+3. Klicka **Sammanställning…** för att se tid per kategori och uppgift, eller
+4. Klicka **Exportera CSV…** för att få en fil med alla tidsinmatningar att klistra in i en tidrapport eller faktura
 
 ### Hantera tid efter unlock
 När du låser datorn medan tidsinmatning pågår och sedan loggar in igen:
@@ -196,6 +220,8 @@ När du låser datorn medan tidsinmatning pågår och sedan loggar in igen:
 - **System tray**: AppIndicator3
 - **Databas**: SQLite
 - **Lock/Unlock-detection**: DBus (lyssnar på org.gnome.ScreenSaver och org.freedesktop.login1)
+- **Inaktivitet**: DBus (org.gnome.Mutter.IdleMonitor, och org.gnome.SessionManager för program som hindrar skärmsläckaren). Saknas de (annan skrivbordsmiljö än GNOME) är inaktivitetsdetekteringen avstängd.
+- **Notiser**: DBus (org.freedesktop.Notifications)
 
 ### Databasplacering
 All data sparas i:
@@ -204,13 +230,16 @@ All data sparas i:
 ```
 
 ### Filer
-- `timetracker.py` - Huvudapplikation (`Gtk.Application`, en instans), DBus-hantering för lås/upplåsning och viloläge, heartbeat och avslut
+- `timetracker.py` - Huvudapplikation (`Gtk.Application`, en instans), DBus-hantering för lås/upplåsning och viloläge, inaktivitet, påminnelser, heartbeat och avslut
+- `tracking.py` - Logik (utan GTK) för att starta, byta och stoppa uppgifter med en tid i efterhand, och för påminnelser
+- `idle_monitor.py` - Läser hur länge användaren varit inaktiv via GNOME:s DBus-tjänster
 - `away_time.py` - Logik (utan GTK) för att upptäcka och hantera bortatid
 - `away_time_dialog.py` - Dialogen som frågar vad som ska hända med bortatiden
 - `main_window.py` - Huvudfönster med timer, snabbval, lista med tidsinmatningar, sammanställning och export
 - `edit_entry_dialog.py` - Dialog för att lägga till och editera tidsinmatningar
-- `report.py` - Sammanställning per kategori/uppgift och CSV-export (utan GTK)
+- `report.py` - Sammanställning per kategori/uppgift, tidrapport per dag och CSV-export (utan GTK)
 - `report_dialog.py` - Dialog som visar sammanställningen
+- `grid_dialog.py` - Dialog som visar tidrapporten per uppgift och dag
 - `manage_window.py` - Gemensam bas för fönstren för uppgifter och kategorier
 - `tasks_window.py` / `categories_window.py` - Hantera uppgifter respektive kategorier
 - `tray_indicator.py` - System tray-indikator med meny och timer i panelen
@@ -339,6 +368,9 @@ poetry run pytest tests/test_away_time.py
 # Kör endast tester för tidsformat, sammanställning, export och migrering
 poetry run pytest tests/test_timeutil_and_report.py
 
+# Kör endast tester för byte i efterhand, påminnelser, perioder och tidrapport per dag
+poetry run pytest tests/test_tracking.py
+
 # Kör ett specifikt test
 poetry run pytest tests/test_database.py::TestTaskManagement::test_add_task
 ```
@@ -355,6 +387,7 @@ poetry run pytest tests/test_database.py::TestTaskManagement::test_add_task
   - Uppskattning av när programmet stängdes utifrån heartbeat
   - Att en redan stoppad tidsinmatning inte kan skrivas över
 - `test_timeutil_and_report.py` - Tidsformat och smart tidsinmatning, periodfilter, sommartid, sammanställning, CSV-export, överlapp, senaste uppgifter och migrering av gamla databaser
+- `test_tracking.py` - Byte och stopp av uppgift i efterhand, tolkning av tid, anteckningar, påminnelser, periodnavigering och tidrapport per dag
 - `test_crash_recovery.py` - Tester för uppdatering/borttagning av tidsinmatningar och heartbeat
 
 ## Licens
